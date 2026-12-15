@@ -101,6 +101,7 @@
     </ClInclude>
     <ClInclude Include="FileListSource.h" />
     <ClInclude Include="IconCache.h" />
+    <ClInclude Include="ShellMenu.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -121,6 +122,7 @@
     </ClCompile>
     <ClCompile Include="FileListSource.cpp" />
     <ClCompile Include="IconCache.cpp" />
+    <ClCompile Include="ShellMenu.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>

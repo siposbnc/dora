@@ -183,7 +183,7 @@
                 <!-- The file list -->
                 <ListView x:Name="FileList" Grid.Row="2" Padding="12,0,12,4" SelectionMode="Extended"
                           IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped" KeyDown="OnFileListKeyDown"
-                          SelectionChanged="OnFileListSelectionChanged">
+                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested">
                     <ListView.Resources>
                         <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#222227" />
                         <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#322F47" />

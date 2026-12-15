@@ -4,6 +4,7 @@
 #include "MainWindow.g.cpp"
 #endif
 
+#include "ShellMenu.h"
 #include "dora/core/enumerate.h"
 #include "dora/core/format.h"
 
@@ -233,6 +234,7 @@ namespace winrt::Dora::implementation
 
         HWND hwnd{};
         m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
+        m_hwnd = hwnd;
         const UINT dpi = hwnd ? ::GetDpiForWindow(hwnd) : 96;
         AppWindow().Resize({ ::MulDiv(1360, static_cast<int>(dpi), 96), ::MulDiv(860, static_cast<int>(dpi), 96) });
 
@@ -1275,6 +1277,89 @@ namespace winrt::Dora::implementation
     }
 
     void MainWindow::OnFileListSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { UpdateCounts(); }
+
+    void MainWindow::OnFileListContextRequested(UIElement const&, ContextRequestedEventArgs const& args)
+    {
+        args.Handled(true);
+        if (!m_active || !m_hwnd) return;
+
+        auto is_selected = [this](std::int32_t index) {
+            for (auto const& range : FileList().SelectedRanges())
+            {
+                if (index >= range.FirstIndex() && index <= range.LastIndex()) return true;
+            }
+            return false;
+        };
+
+        // Which row was clicked (if any)?
+        std::int32_t index = -1;
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (auto container = node.try_as<ListViewItem>())
+            {
+                index = FileList().IndexFromContainer(container);
+                break;
+            }
+            if (node == FileList()) break;
+        }
+
+        Windows::Foundation::Point where{};
+        const bool by_mouse = args.TryGetPosition(Root(), where);
+        POINT screen{};
+        if (by_mouse)
+        {
+            // Explorer behaviour: right-clicking an unselected row selects just it; right-clicking
+            // empty space clears the selection and shows the folder's own menu.
+            if (index >= 0 && !is_selected(index)) FileList().SelectedIndex(index);
+            if (index < 0) FileList().SelectedIndex(-1);
+            ::GetCursorPos(&screen);
+        }
+        else
+        {
+            // Shift+F10 / Menu key: open at the first selected row (or the list's corner).
+            UIElement anchor = FileList();
+            for (auto const& range : FileList().SelectedRanges())
+            {
+                if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
+                break;
+            }
+            const auto p = anchor.TransformToVisual(Root()).TransformPoint({ 24, 24 });
+            const double scale = Root().XamlRoot().RasterizationScale();
+            screen = { static_cast<LONG>(p.X * scale), static_cast<LONG>(p.Y * scale) };
+            ::ClientToScreen(m_hwnd, &screen);
+        }
+
+        std::vector<std::wstring> names;
+        bool single_folder = false;
+        for (auto const& range : FileList().SelectedRanges())
+        {
+            for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
+            {
+                if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i)))
+                {
+                    names.push_back(e->name);
+                    single_folder = e->is_directory();
+                }
+            }
+        }
+        single_folder = single_folder && names.size() == 1;
+
+        // The menu runs a modal loop on this thread; open it one tick later so the selection
+        // change above is drawn first.
+        const bool extended = ::GetKeyState(VK_SHIFT) < 0;
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                [weak = get_weak(), tab = m_active, names, screen, extended, single_folder]() {
+                                    auto self = weak.get();
+                                    if (!self || self->m_active != tab) return;
+                                    const auto picked = app::ShowShellMenu(self->m_hwnd, tab->path, names, screen, extended, single_folder);
+                                    switch (picked.action)
+                                    {
+                                    case app::ShellMenuResult::Action::OpenFolder: self->Navigate(picked.path); break;
+                                    case app::ShellMenuResult::Action::NewTab: self->AddTab(picked.path, tab->sort, true); break;
+                                    case app::ShellMenuResult::Action::None: break; // Windows did it; live updates show changes
+                                    }
+                                });
+    }
 
     void MainWindow::OnPathBoxKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
     {

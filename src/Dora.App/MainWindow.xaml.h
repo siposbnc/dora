@@ -71,6 +71,7 @@ namespace winrt::Dora::implementation
         void OnFileListDoubleTapped(IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
         void OnFileListKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnFileListSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnFileListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPathAreaTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
@@ -148,6 +149,7 @@ namespace winrt::Dora::implementation
         void Log(wchar_t const* format, ...);
 
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
+        HWND m_hwnd = nullptr;
         com_ptr<::dora::app::FileListSource> m_source;
 
         std::vector<TabPtr> m_tabs;
