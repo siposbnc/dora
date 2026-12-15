@@ -67,6 +67,9 @@ namespace winrt::Dora::implementation
         void OnFileListSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPathAreaTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+        void OnPathAreaPointerEntered(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnPathAreaPointerExited(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
 
         void OnAddTabClick(Microsoft::UI::Xaml::Controls::TabView const&, IInspectable const&);
         void OnTabCloseRequested(Microsoft::UI::Xaml::Controls::TabView const&,

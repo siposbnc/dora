@@ -134,10 +134,15 @@
                             <FontIcon Glyph="&#xE76C;" FontSize="14" />
                         </Button>
                     </StackPanel>
-                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                    <!-- Path area: folder names navigate; a click anywhere else turns it into an editable path. -->
+                    <Grid x:Name="PathArea" Grid.Column="1" VerticalAlignment="Center" MinHeight="40" CornerRadius="8"
+                          Background="Transparent" Tapped="OnPathAreaTapped"
+                          PointerEntered="OnPathAreaPointerEntered" PointerExited="OnPathAreaPointerExited"
+                          ToolTipService.ToolTip="Click to type a path (Ctrl+L)">
                         <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
-                        <TextBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" KeyDown="OnPathBoxKeyDown"
-                                 LostFocus="OnPathBoxLostFocus" PlaceholderText="Type a path, then Enter" />
+                        <TextBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
+                                 KeyDown="OnPathBoxKeyDown" LostFocus="OnPathBoxLostFocus"
+                                 PlaceholderText="Type a path, then Enter" />
                     </Grid>
                 </Grid>
 

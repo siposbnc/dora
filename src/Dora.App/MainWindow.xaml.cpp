@@ -168,6 +168,23 @@ namespace winrt::Dora::implementation
         MainWindowT::InitializeComponent();
 
         ConfigureWindow();
+        // New tabs should appear at once with their name: TabView's list fades new items in by
+        // default, which made the name show up after the folder content.
+        Tabs().Loaded([this](auto&&, auto&&) {
+            std::vector<DependencyObject> stack{ Tabs() };
+            while (!stack.empty())
+            {
+                auto node = stack.back();
+                stack.pop_back();
+                if (auto list = node.try_as<ListView>())
+                {
+                    list.ItemContainerTransitions(Media::Animation::TransitionCollection{});
+                    return;
+                }
+                const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
+                for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
+            }
+        });
         m_source = make_self<app::FileListSource>();
         FileList().ItemsSource(m_source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
@@ -980,7 +997,6 @@ namespace winrt::Dora::implementation
         heading.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
         heading.VerticalAlignment(VerticalAlignment::Center);
         heading.Margin(ThicknessHelper::FromLengths(6, 0, 0, 2));
-        heading.Tapped([this](auto&&, auto&&) { ShowPathBox(); });
         crumbs.Append(heading);
     }
 
@@ -1113,6 +1129,7 @@ namespace winrt::Dora::implementation
     {
         if (!m_active) return;
         Breadcrumb().Visibility(Visibility::Collapsed);
+        PathArea().Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
         PathBox().Visibility(Visibility::Visible);
         PathBox().Text(m_active->path);
         PathBox().SelectAll();
@@ -1195,6 +1212,30 @@ namespace winrt::Dora::implementation
     }
 
     void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&) { HidePathBox(); }
+
+    void MainWindow::OnPathAreaTapped(IInspectable const&, TappedRoutedEventArgs const& args)
+    {
+        if (PathBox().Visibility() == Visibility::Visible) return;
+        // A click on a folder name in the breadcrumb navigates (the button handles it); a click
+        // anywhere else in the area means "let me type".
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != PathArea();
+             node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (node.try_as<Button>()) return;
+        }
+        ShowPathBox();
+        args.Handled(true);
+    }
+
+    void MainWindow::OnPathAreaPointerEntered(IInspectable const&, PointerRoutedEventArgs const&)
+    {
+        if (PathBox().Visibility() == Visibility::Collapsed) PathArea().Background(app_resource<Media::Brush>(L"DoraActiveBrush"));
+    }
+
+    void MainWindow::OnPathAreaPointerExited(IInspectable const&, PointerRoutedEventArgs const&)
+    {
+        PathArea().Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
+    }
 
     void MainWindow::OnAddTabClick(TabView const&, IInspectable const&)
     {
