@@ -1,5 +1,6 @@
 #pragma once
 
+#include "IconCache.h"
 #include "dora/core/file_entry.h"
 
 #include <memory>
@@ -25,10 +26,10 @@ namespace dora::app
     {
         using IInspectable = winrt::Windows::Foundation::IInspectable;
 
-        FileListSource();
+        explicit FileListSource(bool large_icons);
 
-        // UI thread only.
-        void Reset(EntrySnapshot entries);
+        // UI thread only. 'folder' is where the entries live (for per-file icons).
+        void Reset(EntrySnapshot entries, std::wstring folder);
         EntrySnapshot Entries() const noexcept { return m_entries; }
         ::dora::core::FileEntry const* EntryAt(std::uint32_t index) const noexcept;
 
@@ -56,6 +57,8 @@ namespace dora::app
 
     private:
         EntrySnapshot m_entries;
+        std::wstring m_folder;
+        IconCache m_iconCache;
         std::vector<IInspectable> m_items;     // lazily created row objects, same indices as m_entries
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
         winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };

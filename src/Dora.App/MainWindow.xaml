@@ -214,7 +214,11 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}" />
+                                    <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}"
+                                                  Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
+                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
+                                    </Grid>
                                     <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                Foreground="{StaticResource DoraTextBrush}">
                                         <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />

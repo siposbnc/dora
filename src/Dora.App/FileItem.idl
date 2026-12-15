@@ -1,7 +1,8 @@
 namespace Dora
 {
     // One row in the file list. Created lazily, only for rows the list actually shows.
-    runtimeclass FileItem
+    // The real icon arrives later (loaded in the background); until then the glyph shows.
+    runtimeclass FileItem : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
         String Stem{ get; };
         String Extension{ get; };
@@ -9,5 +10,7 @@ namespace Dora
         String Size{ get; };
         String Glyph{ get; };
         Microsoft.UI.Xaml.Media.Brush IconBrush{ get; };
+        Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };
+        Boolean ShowGlyph{ get; };
     }
 }

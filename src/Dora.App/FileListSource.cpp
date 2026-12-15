@@ -57,15 +57,17 @@ namespace dora::app
         }
     }
 
-    FileListSource::FileListSource()
+    FileListSource::FileListSource(bool large_icons)
         : m_entries(std::make_shared<const EntryList>()),
+          m_iconCache(large_icons),
           m_folderBrush(app_brush(L"DoraFolderBrush")),
           m_fileBrush(app_brush(L"DoraMutedBrush"))
     {
     }
 
-    void FileListSource::Reset(EntrySnapshot entries)
+    void FileListSource::Reset(EntrySnapshot entries, std::wstring folder)
     {
+        m_folder = std::move(folder);
         m_entries = entries ? std::move(entries) : std::make_shared<const EntryList>();
         m_items.clear();
         m_items.resize(m_entries->size());
@@ -85,8 +87,24 @@ namespace dora::app
         if (!slot)
         {
             const auto& entry = (*m_entries)[index];
-            slot = make<winrt::Dora::implementation::FileItem>(entry, m_now,
-                                                               entry.is_directory() ? m_folderBrush : m_fileBrush);
+            auto item = make_self<winrt::Dora::implementation::FileItem>(entry, m_now,
+                                                                         entry.is_directory() ? m_folderBrush : m_fileBrush);
+            if (!entry.is_directory())
+            {
+                // Real icon from the cache, or later: the row shows its glyph until then.
+                std::wstring full = m_folder;
+                if (!full.empty() && full.back() != L'\\') full += L'\\';
+                full += entry.name;
+                const auto key = IconCache::KeyFor(entry, full);
+                winrt::weak_ref<winrt::Dora::implementation::FileItem> weak_item{ item };
+                if (auto icon = m_iconCache.Get(key, full, [weak_item](auto const& source) {
+                        if (auto strong = weak_item.get()) strong->SetIcon(source);
+                    }))
+                {
+                    item->SetIcon(icon);
+                }
+            }
+            slot = item.as<IInspectable>();
         }
         return slot;
     }

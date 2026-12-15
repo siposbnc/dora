@@ -72,7 +72,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>shell32.lib;shlwapi.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>shell32.lib;shlwapi.lib;ole32.lib;comctl32.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -100,6 +100,7 @@
       <DependentUpon>FileItem.idl</DependentUpon>
     </ClInclude>
     <ClInclude Include="FileListSource.h" />
+    <ClInclude Include="IconCache.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -119,6 +120,7 @@
       <DependentUpon>FileItem.idl</DependentUpon>
     </ClCompile>
     <ClCompile Include="FileListSource.cpp" />
+    <ClCompile Include="IconCache.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>

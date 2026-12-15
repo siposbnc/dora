@@ -185,7 +185,10 @@ namespace winrt::Dora::implementation
                 for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
             }
         });
-        m_source = make_self<app::FileListSource>();
+        // 32 px source icons on scaled displays (downscaled crisply), 16 px at 100%.
+        HWND hwnd{};
+        m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
+        m_source = make_self<app::FileListSource>(hwnd && ::GetDpiForWindow(hwnd) > 96);
         FileList().ItemsSource(m_source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
         BuildPlaces();
@@ -699,7 +702,7 @@ namespace winrt::Dora::implementation
                 t->stale = false;
                 if (t == self->m_active)
                 {
-                    self->m_source->Reset(t->entries);
+                    self->m_source->Reset(t->entries, t->path);
                     self->FileList().Opacity(1.0);
                     self->UpdateCounts();
                 }
@@ -853,7 +856,7 @@ namespace winrt::Dora::implementation
 
             tab->entries = std::move(snapshot);
             tab->loaded = true;
-            m_source->Reset(tab->entries);
+            m_source->Reset(tab->entries, tab->path);
             ShowMessage(tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
 
             std::sort(selected.begin(), selected.end());
@@ -893,7 +896,7 @@ namespace winrt::Dora::implementation
         }
         if (tab != m_active) return; // shown when the tab is selected
 
-        m_source->Reset(tab->entries);
+        m_source->Reset(tab->entries, tab->path);
         ShowMessage(complete && tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
         UpdateCounts();
         if (complete && !tab->select_after_load.empty())
@@ -908,7 +911,7 @@ namespace winrt::Dora::implementation
     void MainWindow::ShowActiveTab()
     {
         auto& tab = *m_active;
-        m_source->Reset(tab.entries);
+        m_source->Reset(tab.entries, tab.path);
         UpdateHeader();
         UpdateSortArrows();
         UpdateCounts();

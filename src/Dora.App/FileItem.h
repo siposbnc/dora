@@ -17,8 +17,19 @@ namespace winrt::Dora::implementation
         hstring Size() const { return m_size; }
         hstring Glyph() const { return m_glyph; }
         Microsoft::UI::Xaml::Media::Brush IconBrush() const { return m_iconBrush; }
+        Microsoft::UI::Xaml::Media::ImageSource Icon() const { return m_icon; }
+        bool ShowGlyph() const { return m_icon == nullptr; }
 
-        // Segoe Fluent Icons glyph for an entry. Placeholder until real shell icons land.
+        // UI thread. Swaps the placeholder glyph for the real icon.
+        void SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon);
+
+        event_token PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler)
+        {
+            return m_propertyChanged.add(handler);
+        }
+        void PropertyChanged(event_token const& token) noexcept { m_propertyChanged.remove(token); }
+
+        // Segoe Fluent Icons glyph for an entry: folders, and files until their icon is loaded.
         static wchar_t const* GlyphFor(::dora::core::FileEntry const& entry) noexcept;
 
     private:
@@ -28,5 +39,7 @@ namespace winrt::Dora::implementation
         hstring m_size;
         hstring m_glyph;
         Microsoft::UI::Xaml::Media::Brush m_iconBrush{ nullptr };
+        Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };
+        event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
     };
 }

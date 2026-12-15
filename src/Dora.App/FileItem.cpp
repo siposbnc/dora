@@ -52,4 +52,11 @@ namespace winrt::Dora::implementation
         m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
         m_glyph = GlyphFor(entry);
     }
+
+    void FileItem::SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon)
+    {
+        m_icon = icon;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Icon" });
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ShowGlyph" });
+    }
 }
