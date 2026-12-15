@@ -449,6 +449,7 @@ namespace winrt::Dora::implementation
         if (m_closed.size() > max_closed_tabs) m_closed.pop_back();
         const bool was_active = tab == m_active;
         if (tab->busy_timer) tab->busy_timer.Stop();
+        tab->watcher.reset();
         m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), tab), m_tabs.end());
         if (found) items.RemoveAt(index);
 
@@ -647,6 +648,7 @@ namespace winrt::Dora::implementation
             tab.back.push_back(tab.path);
             tab.forward.clear();
         }
+        tab.watcher.reset(); // stop watching the folder we are leaving
         tab.path = std::move(path);
         tab.select_after_load = std::move(select_name);
         tab.first_visible = 0;
@@ -660,17 +662,25 @@ namespace winrt::Dora::implementation
         SaveSession();
     }
 
-    void MainWindow::StartLoad(TabPtr const& tab)
+    void MainWindow::StartLoad(TabPtr const& tab, bool silent)
     {
         tab->stop.request_stop();
         tab->stop = std::stop_source{};
+        tab->silent = silent;
+        tab->load_start = clock::now();
+        const auto generation = ++tab->generation;
+        if (silent)
+        {
+            // Live update: the current rows stay as they are until the fresh listing replaces them.
+            LoadAsync(tab, generation);
+            return;
+        }
+
         tab->loaded = false;
         tab->error = 0;
         tab->first_shown = false;
-        tab->load_start = clock::now();
         tab->timing = L"Loading…";
         if (tab == m_active) TimingText().Text(tab->timing);
-        const auto generation = ++tab->generation;
 
         // Spinner only when loading is noticeably slow; fast folders would just flicker.
         SetBusy(*tab, false);
@@ -709,6 +719,7 @@ namespace winrt::Dora::implementation
         const auto order = tab->sort;
         const auto path = tab->path;
         const auto start = tab->load_start;
+        const bool silent = tab->silent;
 
         co_await resume_background();
 
@@ -727,6 +738,7 @@ namespace winrt::Dora::implementation
         const auto result = core::enumerate_directory(path, options, stop, [&](std::span<const core::FileEntry> batch) {
             all.insert(all.end(), batch.begin(), batch.end());
             const auto now = clock::now();
+            if (silent) return; // a refresh replaces the rows once, when complete
             // The first batch goes on screen at once. After that, intermediate updates are only
             // worth their cost (copy + sort) when the location is slow, e.g. a network share:
             // for a local folder the complete, sorted list follows within milliseconds anyway.
@@ -754,8 +766,25 @@ namespace winrt::Dora::implementation
         if (!self || tab->generation != generation) co_return;
 
         tab->error = snapshot->empty() ? result.error : 0;
-        self->PublishSnapshot(tab, snapshot, true);
+        self->PublishSnapshot(tab, snapshot, true, silent);
         const auto shown = clock::now();
+        if (tab->error == 0) self->WatchTab(tab);
+
+        if (silent)
+        {
+            if (tab->error != 0)
+            {
+                tab->timing.clear();
+                if (tab == self->m_active)
+                {
+                    self->ShowMessage(error_text(tab->error));
+                    self->TimingText().Text(L"");
+                }
+            }
+            self->Log(L"refresh\t%s\titems=%zu\terror=%u\ttotal_ms=%.1f\n", path.c_str(), snapshot->size(), result.error,
+                      ms(shown - start));
+            co_return;
+        }
 
         if (tab->error != 0) tab->timing.clear();
         else
@@ -782,8 +811,71 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete)
+    void MainWindow::WatchTab(TabPtr const& tab)
     {
+        if (tab->watcher && tab->watcher->active() && same_path(tab->watched_path, tab->path)) return;
+        auto dispatcher = m_dispatcher;
+        // The callback runs on the watcher's thread: only hop to the UI thread from there.
+        tab->watcher = std::make_unique<core::DirectoryWatcher>(
+            tab->path, [weak = get_weak(), weak_tab = std::weak_ptr<TabState>(tab), dispatcher]() {
+                dispatcher.TryEnqueue([weak, weak_tab]() {
+                    auto self = weak.get();
+                    auto t = weak_tab.lock();
+                    if (self && t) self->RefreshTab(t);
+                });
+            });
+        tab->watched_path = tab->path;
+    }
+
+    void MainWindow::RefreshTab(TabPtr const& tab)
+    {
+        // Ignore if a navigation is in progress (it will show fresh content anyway) or the tab is gone.
+        if (!tab->loaded || std::find(m_tabs.begin(), m_tabs.end(), tab) == m_tabs.end()) return;
+        StartLoad(tab, true);
+    }
+
+    void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete, bool preserve_view)
+    {
+        if (preserve_view && tab == m_active)
+        {
+            // Live update: keep what the person sees and has selected, matched by name, since
+            // indices shift when files come and go.
+            std::vector<std::wstring> selected;
+            for (auto const& range : FileList().SelectedRanges())
+            {
+                for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
+                {
+                    if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i))) selected.push_back(e->name);
+                }
+            }
+            std::wstring top;
+            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(std::max(0, FirstVisibleIndex())))) top = e->name;
+
+            tab->entries = std::move(snapshot);
+            tab->loaded = true;
+            m_source->Reset(tab->entries);
+            ShowMessage(tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
+
+            std::sort(selected.begin(), selected.end());
+            auto const& entries = *tab->entries;
+            std::optional<std::uint32_t> top_index;
+            for (std::uint32_t i = 0; i < entries.size(); ++i)
+            {
+                if (!top.empty() && !top_index && same_path(entries[i].name, top)) top_index = i;
+                if (std::binary_search(selected.begin(), selected.end(), entries[i].name))
+                    FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ static_cast<std::int32_t>(i), 1 });
+            }
+            if (top_index) FileList().ScrollIntoView(m_source->GetAt(*top_index), ScrollIntoViewAlignment::Leading);
+            UpdateCounts();
+            return;
+        }
+        if (preserve_view)
+        {
+            tab->entries = std::move(snapshot); // inactive tab: just keep it current
+            tab->loaded = true;
+            return;
+        }
+
         tab->entries = std::move(snapshot);
         tab->stale = false;
         if (tab == m_active) FileList().Opacity(1.0);

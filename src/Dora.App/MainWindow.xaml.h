@@ -6,6 +6,7 @@
 
 #include "dora/core/session.h"
 #include "dora/core/sort.h"
+#include "dora/core/watcher.h"
 
 #include <cstdio>
 #include <deque>
@@ -40,6 +41,11 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer busy_timer{ nullptr }; // shows the spinner if loading is slow
         bool busy = false;
         bool stale = false;  // list still shows the previous folder while the new one loads (dimmed)
+        bool silent = false; // current load is a live-update refresh: no dimming/spinner, keep selection
+
+        // Live updates: watches watched_path while the tab shows it.
+        std::unique_ptr<::dora::core::DirectoryWatcher> watcher;
+        std::wstring watched_path;
     };
 
     struct ClosedTab
@@ -119,10 +125,12 @@ namespace winrt::Dora::implementation
 
         // Folder in the active tab
         void Navigate(std::wstring path, bool record_history = true, std::wstring select_name = {});
-        void StartLoad(TabPtr const& tab);
+        void StartLoad(TabPtr const& tab, bool silent = false);
+        void WatchTab(TabPtr const& tab);
+        void RefreshTab(TabPtr const& tab);
         fire_and_forget LoadAsync(TabPtr tab, std::uint64_t generation);
         fire_and_forget ResortAsync(TabPtr tab);
-        void PublishSnapshot(TabPtr const& tab, ::dora::app::EntrySnapshot snapshot, bool complete);
+        void PublishSnapshot(TabPtr const& tab, ::dora::app::EntrySnapshot snapshot, bool complete, bool preserve_view = false);
         void ShowActiveTab();
         void SetSort(::dora::core::SortKey key);
         void UpdateSortArrows();
