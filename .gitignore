@@ -1,0 +1,39 @@
+# Build output
+[Bb]in/
+[Oo]bj/
+x64/
+ARM64/
+Generated Files/
+AppPackages/
+BundleArtifacts/
+*.obj
+*.pdb
+*.ilk
+*.exe
+*.dll
+*.lib
+*.exp
+*.winmd
+*.pch
+*.ipch
+*.tlog
+*.log
+*.msix
+*.appx
+*.cer
+*.pfx
+
+# NuGet / vcpkg
+packages/
+vcpkg_installed/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+*.sln.DotSettings.user
+
+# Crash dumps / traces
+*.dmp
+*.etl
