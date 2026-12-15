@@ -4,12 +4,48 @@
 #include "FileItem.h"
 #include "FileListSource.h"
 
+#include "dora/core/session.h"
 #include "dora/core/sort.h"
 
 #include <cstdio>
+#include <deque>
 
 namespace winrt::Dora::implementation
 {
+    // Everything that belongs to one tab. The window shows one tab at a time through a single
+    // list control; switching tabs swaps the snapshot in, so it is instant and keeps scroll position.
+    struct TabState
+    {
+        std::uint64_t id = 0;
+        std::wstring path;
+        std::vector<std::wstring> back;
+        std::vector<std::wstring> forward;
+        ::dora::core::SortOrder sort{};
+
+        ::dora::app::EntrySnapshot entries;   // last snapshot (partial while loading)
+        bool loaded = false;                  // a complete listing has arrived
+        std::uint32_t error = 0;
+        std::stop_source stop;
+        std::uint64_t generation = 0;         // bumps on every load; stale results are dropped
+        std::chrono::steady_clock::time_point load_start{};
+        bool first_shown = false;
+
+        std::int32_t first_visible = 0;       // scroll position to restore when the tab is shown again
+        std::wstring select_after_load;       // child to select when coming back up (e.g. after Backspace)
+        std::wstring timing;
+
+        Microsoft::UI::Xaml::Controls::TabViewItem item{ nullptr };
+    };
+
+    struct ClosedTab
+    {
+        std::uint32_t index = 0; // position in the tab strip, to reopen it in the same place
+        std::wstring path;
+        std::vector<std::wstring> back;
+        std::vector<std::wstring> forward;
+        ::dora::core::SortOrder sort{};
+    };
+
     struct MainWindow : MainWindowT<MainWindow>
     {
         MainWindow();
@@ -26,29 +62,68 @@ namespace winrt::Dora::implementation
         void OnFileListSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-        void OnBackAccelerator(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
-        void OnForwardAccelerator(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
-        void OnUpAccelerator(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
-        void OnRefreshAccelerator(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
-        void OnEditPathAccelerator(Microsoft::UI::Xaml::Input::KeyboardAccelerator const&, Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs const&);
+
+        void OnAddTabClick(Microsoft::UI::Xaml::Controls::TabView const&, IInspectable const&);
+        void OnTabCloseRequested(Microsoft::UI::Xaml::Controls::TabView const&,
+                                 Microsoft::UI::Xaml::Controls::TabViewTabCloseRequestedEventArgs const&);
+        void OnTabSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+        void OnTabItemsChanged(Microsoft::UI::Xaml::Controls::TabView const&,
+                               Windows::Foundation::Collections::IVectorChangedEventArgs const&);
+
+        using AcceleratorArgs = Microsoft::UI::Xaml::Input::KeyboardAcceleratorInvokedEventArgs;
+        using Accelerator = Microsoft::UI::Xaml::Input::KeyboardAccelerator;
+        void OnBackAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnForwardAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnUpAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnRefreshAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnEditPathAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnNewTabAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnCloseTabAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnReopenTabAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnNextTabAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnPreviousTabAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnTabNumberAccelerator(Accelerator const&, AcceleratorArgs const&);
 
     private:
         using clock = std::chrono::steady_clock;
+        using TabPtr = std::shared_ptr<TabState>;
 
         void ConfigureWindow();
         void BuildPlaces();
         fire_and_forget LoadDrivesAsync();
 
-        void Navigate(std::wstring path, bool record_history = true);
-        fire_and_forget LoadAsync(std::wstring path, std::uint64_t generation);
-        fire_and_forget ResortAsync();
-        void ApplySnapshot(::dora::app::EntrySnapshot snapshot, bool complete);
+        // Tabs
+        TabPtr AddTab(std::wstring path, ::dora::core::SortOrder sort, bool select, std::int32_t insert_at = -1);
+        void CloseTab(TabPtr const& tab);
+        void CloseOtherTabs(TabPtr const& keep, bool only_to_the_right);
+        void DuplicateTab(TabPtr const& tab);
+        void ReopenClosedTab();
+        void SelectTabAt(std::int32_t index);
+        void ActivateTab(TabPtr const& tab);
+        TabPtr TabFor(IInspectable const& item) const;
+        TabPtr TabById(std::uint64_t id) const;
+        void UpdateTabHeader(TabState const& tab);
+        Microsoft::UI::Xaml::Controls::MenuFlyout MakeTabMenu(std::uint64_t id);
+        void RestoreSession(std::wstring const& extra_path);
+        void SaveSession();
+
+        // Folder in the active tab
+        void Navigate(std::wstring path, bool record_history = true, std::wstring select_name = {});
+        void StartLoad(TabPtr const& tab);
+        fire_and_forget LoadAsync(TabPtr tab, std::uint64_t generation);
+        fire_and_forget ResortAsync(TabPtr tab);
+        void PublishSnapshot(TabPtr const& tab, ::dora::app::EntrySnapshot snapshot, bool complete);
+        void ShowActiveTab();
         void SetSort(::dora::core::SortKey key);
         void UpdateSortArrows();
         void UpdateHeader();
         void UpdateCounts();
         void ShowMessage(std::wstring const& text);
+        void SelectByName(std::wstring const& name);
+        std::int32_t FirstVisibleIndex();
         void OpenSelected();
+        void GoBack();
+        void GoForward();
         void GoUp();
         void ShowPathBox();
         void HidePathBox();
@@ -57,15 +132,16 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         com_ptr<::dora::app::FileListSource> m_source;
 
-        std::wstring m_path;
-        std::vector<std::wstring> m_back;
-        std::vector<std::wstring> m_forward;
-        ::dora::core::SortOrder m_sort{};
-        std::stop_source m_loadStop;
-        std::uint64_t m_generation = 0;
-        clock::time_point m_navigateStart{};
-        bool m_firstShown = false;
+        std::vector<TabPtr> m_tabs;
+        TabPtr m_active;
+        std::deque<ClosedTab> m_closed;
+        std::uint64_t m_nextTabId = 1;
+
+        std::wstring m_sessionFile;
+        bool m_useSession = true;
+        bool m_restoring = false;
         bool m_exitAfterLoad = false;
+        ::dora::core::SortOrder m_startSort{};
         FILE* m_log = nullptr;
     };
 }

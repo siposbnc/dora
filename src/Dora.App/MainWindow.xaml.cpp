@@ -7,6 +7,7 @@
 #include "dora/core/enumerate.h"
 #include "dora/core/format.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cwchar>
 
@@ -21,6 +22,8 @@ namespace winrt::Dora::implementation
 {
     namespace
     {
+        constexpr std::size_t max_closed_tabs = 25;
+
         double ms(std::chrono::steady_clock::duration d)
         {
             return std::chrono::duration<double, std::milli>(d).count();
@@ -72,10 +75,25 @@ namespace winrt::Dora::implementation
             return trim_trailing_slash(trimmed.substr(0, slash));
         }
 
+        // Last path component as shown to people: "harbor", "D:", "media" for \\nas\media.
+        std::wstring leaf_name(std::wstring const& path)
+        {
+            if (path.size() <= 3 && path.size() >= 2 && path[1] == L':') return path.substr(0, 2);
+            const auto trimmed = trim_trailing_slash(path);
+            const auto slash = trimmed.find_last_of(L'\\');
+            return slash == std::wstring::npos ? trimmed : trimmed.substr(slash + 1);
+        }
+
         std::wstring join(std::wstring const& dir, std::wstring const& name)
         {
             if (!dir.empty() && dir.back() == L'\\') return dir + name;
             return dir + L"\\" + name;
+        }
+
+        bool same_path(std::wstring const& a, std::wstring const& b)
+        {
+            return ::CompareStringOrdinal(a.c_str(), static_cast<int>(a.size()), b.c_str(), static_cast<int>(b.size()),
+                                          TRUE) == CSTR_EQUAL;
         }
 
         std::wstring error_text(std::uint32_t error)
@@ -98,15 +116,23 @@ namespace winrt::Dora::implementation
             return text;
         }
 
+        template <typename T>
+        T app_resource(wchar_t const* key)
+        {
+            return Application::Current().Resources().Lookup(box_value(key)).as<T>();
+        }
+
         Button make_quiet_button(UIElement const& content)
         {
             Button button;
-            button.Style(Application::Current().Resources().Lookup(box_value(L"DoraQuietButton")).as<Style>());
+            button.Style(app_resource<Style>(L"DoraQuietButton"));
             button.HorizontalAlignment(HorizontalAlignment::Stretch);
             button.Content(content);
             return button;
         }
     }
+
+    // ---- construction ------------------------------------------------------------------------
 
     MainWindow::MainWindow()
     {
@@ -114,17 +140,17 @@ namespace winrt::Dora::implementation
 
         try
         {
-            const std::wstring log_path =
-                std::wstring{ Windows::Storage::ApplicationData::Current().LocalFolder().Path() } + L"\\perf.log";
-            _wfopen_s(&m_log, log_path.c_str(), L"a, ccs=UTF-8");
+            const std::wstring folder{ Windows::Storage::ApplicationData::Current().LocalFolder().Path() };
+            _wfopen_s(&m_log, (folder + L"\\perf.log").c_str(), L"a, ccs=UTF-8");
+            m_sessionFile = folder + L"\\session.txt";
         }
         catch (...)
         {
-            m_log = nullptr; // no package identity (e.g. unpackaged debug run): no log file
+            m_log = nullptr; // no package identity (unpackaged run): no log, no session
         }
 
         Closed([this](auto&&, auto&&) {
-            m_loadStop.request_stop();
+            for (auto const& tab : m_tabs) tab->stop.request_stop();
             if (m_log) std::fclose(m_log);
             m_log = nullptr;
         });
@@ -141,7 +167,7 @@ namespace winrt::Dora::implementation
         BuildPlaces();
         LoadDrivesAsync();
 
-        // Command line: dora.exe [path] [--exit-after-load]
+        // Command line: dora.exe [folder] [--sort=name|modified|size] [--exit-after-load]
         std::wstring start;
         int argc = 0;
         if (auto argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc))
@@ -150,22 +176,24 @@ namespace winrt::Dora::implementation
             {
                 const std::wstring_view arg{ argv[i] };
                 if (arg == L"--exit-after-load") m_exitAfterLoad = true;
-                else if (arg == L"--sort=size") m_sort = { core::SortKey::Size, false, true };
-                else if (arg == L"--sort=modified") m_sort = { core::SortKey::Modified, false, true };
-                else if (arg == L"--sort=name") m_sort = { core::SortKey::Name, true, true };
+                else if (arg == L"--sort=size") m_startSort = { core::SortKey::Size, false, true };
+                else if (arg == L"--sort=modified") m_startSort = { core::SortKey::Modified, false, true };
+                else if (arg == L"--sort=name") m_startSort = { core::SortKey::Name, true, true };
                 else if (!arg.starts_with(L"--")) start = arg;
             }
             ::LocalFree(argv);
         }
-        if (start.empty()) start = known_folder(FOLDERID_Profile);
-        UpdateSortArrows();
-        Navigate(trim_trailing_slash(start));
+
+        // Scripted timing runs must not read or change the person's session.
+        m_useSession = !m_exitAfterLoad && !m_sessionFile.empty();
+        if (m_useSession) RestoreSession(start);
+        else AddTab(start.empty() ? known_folder(FOLDERID_Profile) : start, m_startSort, true);
     }
 
     void MainWindow::ConfigureWindow()
     {
         ExtendsContentIntoTitleBar(true);
-        SetTitleBar(TitleBar());
+        SetTitleBar(DragRegion()); // only the empty strip after the tabs drags the window
 
         auto title_bar = AppWindow().TitleBar();
         title_bar.PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
@@ -180,6 +208,10 @@ namespace winrt::Dora::implementation
         m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
         const UINT dpi = hwnd ? ::GetDpiForWindow(hwnd) : 96;
         AppWindow().Resize({ ::MulDiv(1360, static_cast<int>(dpi), 96), ::MulDiv(860, static_cast<int>(dpi), 96) });
+
+        // Keep tabs out from under the caption buttons.
+        const double scale = dpi / 96.0;
+        TitleBar().Padding(ThicknessHelper::FromLengths(16, 0, title_bar.RightInset() / scale, 0));
     }
 
     void MainWindow::BuildPlaces()
@@ -264,8 +296,8 @@ namespace winrt::Dora::implementation
         auto self = weak.get();
         if (!self) co_return;
 
-        auto faint = Application::Current().Resources().Lookup(box_value(L"DoraFaintBrush")).as<Media::Brush>();
-        auto accent = Application::Current().Resources().Lookup(box_value(L"DoraAccentBrush")).as<Media::Brush>();
+        auto faint = app_resource<Media::Brush>(L"DoraFaintBrush");
+        auto accent = app_resource<Media::Brush>(L"DoraAccentBrush");
         for (auto const& d : drives)
         {
             Grid content;
@@ -313,33 +345,246 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::Navigate(std::wstring path, bool record_history)
-    {
-        HidePathBox();
-        path = trim_trailing_slash(std::move(path));
-        if (record_history && !m_path.empty() && path != m_path)
-        {
-            m_back.push_back(m_path);
-            m_forward.clear();
-        }
-        m_path = std::move(path);
-        UpdateHeader();
+    // ---- tabs --------------------------------------------------------------------------------
 
-        m_loadStop.request_stop();
-        m_loadStop = std::stop_source{};
-        LoadAsync(m_path, ++m_generation);
+    MainWindow::TabPtr MainWindow::AddTab(std::wstring path, core::SortOrder sort, bool select, std::int32_t insert_at)
+    {
+        auto tab = std::make_shared<TabState>();
+        tab->id = m_nextTabId++;
+        tab->path = trim_trailing_slash(std::move(path));
+        tab->sort = sort;
+
+        TabViewItem item;
+        item.Tag(box_value(tab->id));
+        item.IsClosable(true);
+        item.ContextFlyout(MakeTabMenu(tab->id));
+        // Middle-click closes, as in browsers. handledEventsToo: the tab handles pointer input itself.
+        item.AddHandler(UIElement::PointerPressedEvent(),
+                        box_value(PointerEventHandler([weak = get_weak(), id = tab->id](IInspectable const& sender,
+                                                                                        PointerRoutedEventArgs const& args) {
+                            auto self = weak.get();
+                            if (!self) return;
+                            if (args.GetCurrentPoint(sender.as<UIElement>()).Properties().IsMiddleButtonPressed())
+                            {
+                                if (auto t = self->TabById(id)) self->CloseTab(t);
+                                args.Handled(true);
+                            }
+                        })),
+                        true);
+        tab->item = item;
+        m_tabs.push_back(tab);
+        UpdateTabHeader(*tab);
+
+        auto items = Tabs().TabItems();
+        if (insert_at >= 0 && static_cast<std::uint32_t>(insert_at) < items.Size()) items.InsertAt(static_cast<std::uint32_t>(insert_at), item);
+        else items.Append(item);
+
+        if (select) Tabs().SelectedItem(item); // -> OnTabSelectionChanged -> ActivateTab
+        SaveSession();
+        return tab;
     }
 
-    fire_and_forget MainWindow::LoadAsync(std::wstring path, std::uint64_t generation)
+    void MainWindow::CloseTab(TabPtr const& tab)
+    {
+        if (!tab) return;
+        if (m_tabs.size() == 1)
+        {
+            // Closing the last tab closes the window, like a browser. The session keeps it.
+            Close();
+            return;
+        }
+
+        tab->stop.request_stop();
+        auto items = Tabs().TabItems();
+        std::uint32_t index = 0;
+        const bool found = items.IndexOf(tab->item, index);
+        m_closed.push_front({ index, tab->path, tab->back, tab->forward, tab->sort });
+        if (m_closed.size() > max_closed_tabs) m_closed.pop_back();
+        const bool was_active = tab == m_active;
+        m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), tab), m_tabs.end());
+        if (found) items.RemoveAt(index);
+
+        if (was_active && items.Size() > 0)
+        {
+            m_active = nullptr;
+            SelectTabAt(static_cast<std::int32_t>(std::min(index, items.Size() - 1)));
+        }
+        SaveSession();
+    }
+
+    void MainWindow::CloseOtherTabs(TabPtr const& keep, bool only_to_the_right)
+    {
+        auto items = Tabs().TabItems();
+        std::uint32_t keep_index = 0;
+        if (!items.IndexOf(keep->item, keep_index)) return;
+        std::vector<TabPtr> doomed;
+        for (std::uint32_t i = 0; i < items.Size(); ++i)
+        {
+            if (i == keep_index || (only_to_the_right && i < keep_index)) continue;
+            if (auto t = TabFor(items.GetAt(i))) doomed.push_back(t);
+        }
+        Tabs().SelectedItem(keep->item);
+        for (auto const& t : doomed) CloseTab(t);
+    }
+
+    void MainWindow::DuplicateTab(TabPtr const& tab)
+    {
+        std::uint32_t index = 0;
+        Tabs().TabItems().IndexOf(tab->item, index);
+        auto copy = AddTab(tab->path, tab->sort, true, static_cast<std::int32_t>(index + 1));
+        copy->back = tab->back;
+        copy->forward = tab->forward;
+        UpdateHeader();
+    }
+
+    void MainWindow::ReopenClosedTab()
+    {
+        if (m_closed.empty()) return;
+        auto closed = std::move(m_closed.front());
+        m_closed.pop_front();
+        auto tab = AddTab(closed.path, closed.sort, true, static_cast<std::int32_t>(closed.index));
+        tab->back = std::move(closed.back);
+        tab->forward = std::move(closed.forward);
+        UpdateHeader();
+    }
+
+    void MainWindow::SelectTabAt(std::int32_t index)
+    {
+        auto items = Tabs().TabItems();
+        if (items.Size() == 0) return;
+        index = std::clamp<std::int32_t>(index, 0, static_cast<std::int32_t>(items.Size()) - 1);
+        Tabs().SelectedIndex(index);
+    }
+
+    void MainWindow::ActivateTab(TabPtr const& tab)
+    {
+        if (!tab || tab == m_active) return;
+        if (m_active) m_active->first_visible = FirstVisibleIndex();
+        m_active = tab;
+        HidePathBox();
+        ShowActiveTab();
+        if (tab->generation == 0) StartLoad(tab); // first time this tab is shown (e.g. restored at start-up)
+        SaveSession();
+    }
+
+    MainWindow::TabPtr MainWindow::TabFor(IInspectable const& item) const
+    {
+        if (!item) return nullptr;
+        auto tab_item = item.try_as<TabViewItem>();
+        if (!tab_item || !tab_item.Tag()) return nullptr;
+        return TabById(unbox_value<std::uint64_t>(tab_item.Tag()));
+    }
+
+    MainWindow::TabPtr MainWindow::TabById(std::uint64_t id) const
+    {
+        for (auto const& t : m_tabs)
+        {
+            if (t->id == id) return t;
+        }
+        return nullptr;
+    }
+
+    void MainWindow::UpdateTabHeader(TabState const& tab)
+    {
+        tab.item.Header(box_value(leaf_name(tab.path)));
+        ToolTipService::SetToolTip(tab.item, box_value(tab.path));
+    }
+
+    MenuFlyout MainWindow::MakeTabMenu(std::uint64_t id)
+    {
+        MenuFlyout menu;
+        auto add = [&](wchar_t const* text, wchar_t const* hint, auto action) {
+            MenuFlyoutItem entry;
+            entry.Text(text);
+            if (hint) entry.KeyboardAcceleratorTextOverride(hint);
+            entry.Click([weak = get_weak(), id, action](auto&&, auto&&) {
+                if (auto self = weak.get())
+                {
+                    if (auto tab = self->TabById(id)) action(*self, tab);
+                }
+            });
+            menu.Items().Append(entry);
+        };
+        add(L"Duplicate tab", nullptr, [](MainWindow& w, TabPtr const& t) { w.DuplicateTab(t); });
+        add(L"Close tab", L"Ctrl+W", [](MainWindow& w, TabPtr const& t) { w.CloseTab(t); });
+        add(L"Close other tabs", nullptr, [](MainWindow& w, TabPtr const& t) { w.CloseOtherTabs(t, false); });
+        add(L"Close tabs to the right", nullptr, [](MainWindow& w, TabPtr const& t) { w.CloseOtherTabs(t, true); });
+        menu.Items().Append(MenuFlyoutSeparator{});
+        add(L"Reopen closed tab", L"Ctrl+Shift+T", [](MainWindow& w, TabPtr const&) { w.ReopenClosedTab(); });
+        return menu;
+    }
+
+    void MainWindow::RestoreSession(std::wstring const& extra_path)
+    {
+        m_restoring = true;
+        if (auto session = core::load_session_file(m_sessionFile); session && !session->tabs.empty())
+        {
+            for (auto const& t : session->tabs) AddTab(t.path, t.sort, false);
+            if (extra_path.empty()) SelectTabAt(static_cast<std::int32_t>(session->active));
+        }
+        if (!extra_path.empty()) AddTab(extra_path, m_startSort, true);
+        if (m_tabs.empty()) AddTab(known_folder(FOLDERID_Profile), m_startSort, true);
+        m_restoring = false;
+        SaveSession();
+    }
+
+    void MainWindow::SaveSession()
+    {
+        if (!m_useSession || m_restoring) return;
+        core::Session session;
+        auto items = Tabs().TabItems();
+        for (std::uint32_t i = 0; i < items.Size(); ++i)
+        {
+            if (auto t = TabFor(items.GetAt(i))) session.tabs.push_back({ t->path, t->sort });
+        }
+        const auto selected = Tabs().SelectedIndex();
+        session.active = selected < 0 ? 0 : static_cast<std::size_t>(selected);
+        if (!core::save_session_file(m_sessionFile, session)) Log(L"session\tsave failed\terror=%lu\n", ::GetLastError());
+    }
+
+    // ---- loading a folder --------------------------------------------------------------------
+
+    void MainWindow::Navigate(std::wstring path, bool record_history, std::wstring select_name)
+    {
+        if (!m_active) return;
+        auto& tab = *m_active;
+        HidePathBox();
+        path = trim_trailing_slash(std::move(path));
+        if (record_history && !tab.path.empty() && !same_path(path, tab.path))
+        {
+            tab.back.push_back(tab.path);
+            tab.forward.clear();
+        }
+        tab.path = std::move(path);
+        tab.select_after_load = std::move(select_name);
+        tab.first_visible = 0;
+        UpdateTabHeader(tab);
+        UpdateHeader();
+        StartLoad(m_active);
+        SaveSession();
+    }
+
+    void MainWindow::StartLoad(TabPtr const& tab)
+    {
+        tab->stop.request_stop();
+        tab->stop = std::stop_source{};
+        tab->loaded = false;
+        tab->error = 0;
+        tab->first_shown = false;
+        tab->load_start = clock::now();
+        tab->timing = L"Loading…";
+        if (tab == m_active) TimingText().Text(tab->timing);
+        LoadAsync(tab, ++tab->generation);
+    }
+
+    fire_and_forget MainWindow::LoadAsync(TabPtr tab, std::uint64_t generation)
     {
         auto weak = get_weak();
         auto dispatcher = m_dispatcher;
-        const auto stop = m_loadStop.get_token();
-        const auto order = m_sort;
-        const auto start = clock::now();
-        m_navigateStart = start;
-        m_firstShown = false;
-        TimingText().Text(L"Loading…");
+        const auto stop = tab->stop.get_token();
+        const auto order = tab->sort;
+        const auto path = tab->path;
+        const auto start = tab->load_start;
 
         co_await resume_background();
 
@@ -351,19 +596,13 @@ namespace winrt::Dora::implementation
         auto publish_partial = [&] {
             auto partial = std::make_shared<app::EntryList>(all);
             core::sort_entries(*partial, order);
-            dispatcher.TryEnqueue([weak, generation, partial]() {
-                if (auto self = weak.get(); self && self->m_generation == generation) self->ApplySnapshot(partial, false);
+            dispatcher.TryEnqueue([weak, tab, generation, partial]() {
+                if (auto self = weak.get(); self && tab->generation == generation) self->PublishSnapshot(tab, partial, false);
             });
         };
-        int batches = 0;
-        int partials = 0;
-        double first_batch_ms = 0;
-        double last_batch_ms = 0;
         const auto result = core::enumerate_directory(path, options, stop, [&](std::span<const core::FileEntry> batch) {
             all.insert(all.end(), batch.begin(), batch.end());
             const auto now = clock::now();
-            if (++batches == 1) first_batch_ms = ms(now - start);
-            last_batch_ms = ms(now - start);
             // The first batch goes on screen at once. After that, intermediate updates are only
             // worth their cost (copy + sort) when the location is slow, e.g. a network share:
             // for a local folder the complete, sorted list follows within milliseconds anyway.
@@ -371,18 +610,14 @@ namespace winrt::Dora::implementation
             {
                 published = true;
                 last_publish = now;
-                ++partials;
                 publish_partial();
             }
             else if (now - start > std::chrono::milliseconds(500) && now - last_publish > std::chrono::milliseconds(750))
             {
                 last_publish = now;
-                ++partials;
                 publish_partial();
             }
         });
-        Log(L"enum\t%s\tbatches=%d\tpartials=%d\tfirst_batch_ms=%.1f\tlast_batch_ms=%.1f\tthread_prio=%d\n", path.c_str(),
-            batches, partials, first_batch_ms, last_batch_ms, ::GetThreadPriority(::GetCurrentThread()));
         const auto enumerated = clock::now();
         if (result.cancelled) co_return;
 
@@ -392,22 +627,24 @@ namespace winrt::Dora::implementation
 
         co_await wil::resume_foreground(dispatcher);
         auto self = weak.get();
-        if (!self || self->m_generation != generation) co_return;
+        if (!self || tab->generation != generation) co_return;
 
-        self->ApplySnapshot(snapshot, true);
+        tab->error = snapshot->empty() ? result.error : 0;
+        self->PublishSnapshot(tab, snapshot, true);
         const auto shown = clock::now();
 
-        if (result.error != 0 && snapshot->empty())
-        {
-            self->ShowMessage(error_text(result.error));
-            self->TimingText().Text(L"");
-        }
+        if (tab->error != 0) tab->timing.clear();
         else
         {
             wchar_t timing[160];
             std::swprintf(timing, std::size(timing), L"listed in %.0f ms · sorted %.0f ms · on screen %.0f ms",
                           ms(enumerated - start), ms(sorted - enumerated), ms(shown - start));
-            self->TimingText().Text(timing);
+            tab->timing = timing;
+        }
+        if (tab == self->m_active)
+        {
+            self->TimingText().Text(tab->timing);
+            if (tab->error != 0) self->ShowMessage(error_text(tab->error));
         }
         self->Log(L"load\t%s\titems=%zu\terror=%u\tenumerate_ms=%.1f\tsort_ms=%.1f\ttotal_ms=%.1f\n", path.c_str(),
                   snapshot->size(), result.error, ms(enumerated - start), ms(sorted - enumerated), ms(shown - start));
@@ -421,28 +658,70 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::ApplySnapshot(app::EntrySnapshot snapshot, bool complete)
+    void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete)
     {
-        const bool empty = snapshot->empty();
-        m_source->Reset(std::move(snapshot));
-        if (!m_firstShown)
+        tab->entries = std::move(snapshot);
+        if (complete) tab->loaded = true;
+        if (!tab->first_shown)
         {
-            m_firstShown = true;
-            // Keyboard focus belongs in the list after every navigation (type-ahead, arrows, Enter).
-            if (PathBox().Visibility() == Visibility::Collapsed) FileList().Focus(FocusState::Programmatic);
-            Log(L"first\t%s\tfirst_ms=%.1f\n", m_path.c_str(), ms(clock::now() - m_navigateStart));
+            tab->first_shown = true;
+            Log(L"first\t%s\tfirst_ms=%.1f\n", tab->path.c_str(), ms(clock::now() - tab->load_start));
         }
-        ShowMessage(complete && empty ? L"This folder is empty." : L"");
+        if (tab != m_active) return; // shown when the tab is selected
+
+        m_source->Reset(tab->entries);
+        ShowMessage(complete && tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
         UpdateCounts();
+        if (complete && !tab->select_after_load.empty())
+        {
+            SelectByName(tab->select_after_load);
+            tab->select_after_load.clear();
+        }
+        // Keyboard focus belongs in the list after a navigation (type-ahead, arrows, Enter).
+        if (complete && PathBox().Visibility() == Visibility::Collapsed) FileList().Focus(FocusState::Programmatic);
     }
 
-    fire_and_forget MainWindow::ResortAsync()
+    void MainWindow::ShowActiveTab()
+    {
+        auto& tab = *m_active;
+        m_source->Reset(tab.entries);
+        UpdateHeader();
+        UpdateSortArrows();
+        UpdateCounts();
+        TimingText().Text(tab.timing);
+        if (tab.error != 0) ShowMessage(error_text(tab.error));
+        else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
+
+        // Restore the scroll position once the list has laid out the new rows.
+        if (tab.first_visible > 0)
+        {
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                    [weak = get_weak(), t = m_active, index = tab.first_visible]() {
+                                        auto self = weak.get();
+                                        if (!self || self->m_active != t) return;
+                                        if (static_cast<std::uint32_t>(index) < self->m_source->Size())
+                                        {
+                                            self->FileList().ScrollIntoView(self->m_source->GetAt(static_cast<std::uint32_t>(index)),
+                                                                            ScrollIntoViewAlignment::Leading);
+                                        }
+                                    });
+        }
+        // Focus the list after the tab strip has finished its own focus handling, so keys like
+        // Backspace and Enter work right after Ctrl+Tab / Ctrl+1..9 or a click on a tab.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            if (auto self = weak.get(); self && self->PathBox().Visibility() == Visibility::Collapsed)
+                self->FileList().Focus(FocusState::Programmatic);
+        });
+    }
+
+    fire_and_forget MainWindow::ResortAsync(TabPtr tab)
     {
         auto weak = get_weak();
         auto dispatcher = m_dispatcher;
-        const auto order = m_sort;
-        const auto generation = m_generation;
-        auto current = m_source->Entries();
+        const auto order = tab->sort;
+        const auto generation = tab->generation;
+        auto current = tab->entries;
+        if (!current) co_return;
         const auto start = clock::now();
 
         co_await resume_background();
@@ -452,34 +731,40 @@ namespace winrt::Dora::implementation
 
         co_await wil::resume_foreground(dispatcher);
         auto self = weak.get();
-        if (!self || self->m_generation != generation) co_return;
-        self->ApplySnapshot(sorted, true);
+        if (!self || tab->generation != generation) co_return;
+        self->PublishSnapshot(tab, sorted, tab->loaded);
         wchar_t timing[96];
         std::swprintf(timing, std::size(timing), L"sorted in %.0f ms · on screen %.0f ms", ms(done - start),
                       ms(clock::now() - start));
-        self->TimingText().Text(timing);
+        tab->timing = timing;
+        if (tab == self->m_active) self->TimingText().Text(tab->timing);
         self->Log(L"sort\titems=%zu\tsort_ms=%.1f\ttotal_ms=%.1f\n", sorted->size(), ms(done - start),
                   ms(clock::now() - start));
     }
 
     void MainWindow::SetSort(core::SortKey key)
     {
-        if (m_sort.key == key) m_sort.ascending = !m_sort.ascending;
+        if (!m_active) return;
+        auto& sort = m_active->sort;
+        if (sort.key == key) sort.ascending = !sort.ascending;
         else
         {
-            m_sort.key = key;
+            sort.key = key;
             // Newest / largest first is what people want when they switch to these columns.
-            m_sort.ascending = key == core::SortKey::Name || key == core::SortKey::Type;
+            sort.ascending = key == core::SortKey::Name || key == core::SortKey::Type;
         }
         UpdateSortArrows();
-        ResortAsync();
+        ResortAsync(m_active);
+        SaveSession();
     }
 
     void MainWindow::UpdateSortArrows()
     {
-        auto const& text = Application::Current().Resources().Lookup(box_value(L"DoraTextBrush")).as<Media::Brush>();
-        auto const& muted = Application::Current().Resources().Lookup(box_value(L"DoraFaintBrush")).as<Media::Brush>();
-        const wchar_t* glyph = m_sort.ascending ? L"\uE70E" : L"\uE70D"; // ChevronUp / ChevronDown
+        if (!m_active) return;
+        auto const& sort = m_active->sort;
+        auto text = app_resource<Media::Brush>(L"DoraTextBrush");
+        auto muted = app_resource<Media::Brush>(L"DoraFaintBrush");
+        const wchar_t* glyph = sort.ascending ? L"\uE70E" : L"\uE70D"; // ChevronUp / ChevronDown
         const std::pair<FontIcon, core::SortKey> arrows[]{
             { NameArrow(), core::SortKey::Name },
             { ModifiedArrow(), core::SortKey::Modified },
@@ -492,52 +777,51 @@ namespace winrt::Dora::implementation
         };
         for (auto const& [arrow, key] : arrows)
         {
-            arrow.Visibility(key == m_sort.key ? Visibility::Visible : Visibility::Collapsed);
+            arrow.Visibility(key == sort.key ? Visibility::Visible : Visibility::Collapsed);
             arrow.Glyph(glyph);
         }
-        for (auto const& [header, key] : headers) header.Foreground(key == m_sort.key ? text : muted);
+        for (auto const& [header, key] : headers) header.Foreground(key == sort.key ? text : muted);
     }
 
     void MainWindow::UpdateHeader()
     {
-        BackButton().IsEnabled(!m_back.empty());
-        ForwardButton().IsEnabled(!m_forward.empty());
+        if (!m_active) return;
+        auto const& path = m_active->path;
+        BackButton().IsEnabled(!m_active->back.empty());
+        ForwardButton().IsEnabled(!m_active->forward.empty());
 
         // Split into (label, path) segments. "D:\Projects\harbor" -> D:, Projects, harbor.
         std::vector<std::pair<std::wstring, std::wstring>> segments;
-        std::wstring prefix;
         std::size_t pos = 0;
-        if (m_path.starts_with(L"\\\\"))
+        if (path.starts_with(L"\\\\"))
         {
-            const auto server_end = m_path.find(L'\\', 2);
-            const auto share_end = server_end == std::wstring::npos ? std::wstring::npos : m_path.find(L'\\', server_end + 1);
-            prefix = m_path.substr(0, share_end);
+            const auto server_end = path.find(L'\\', 2);
+            const auto share_end = server_end == std::wstring::npos ? std::wstring::npos : path.find(L'\\', server_end + 1);
+            const auto prefix = path.substr(0, share_end);
             segments.emplace_back(prefix.substr(2), prefix);
-            pos = share_end == std::wstring::npos ? m_path.size() : share_end + 1;
+            pos = share_end == std::wstring::npos ? path.size() : share_end + 1;
         }
-        else if (m_path.size() >= 2 && m_path[1] == L':')
+        else if (path.size() >= 2 && path[1] == L':')
         {
-            prefix = m_path.substr(0, 2) + L"\\";
-            segments.emplace_back(m_path.substr(0, 2), prefix);
+            segments.emplace_back(path.substr(0, 2), path.substr(0, 2) + L"\\");
             pos = 3;
         }
-        while (pos < m_path.size())
+        while (pos < path.size())
         {
-            auto next = m_path.find(L'\\', pos);
-            if (next == std::wstring::npos) next = m_path.size();
-            const auto part = m_path.substr(pos, next - pos);
-            if (!part.empty()) segments.emplace_back(part, m_path.substr(0, next));
+            auto next = path.find(L'\\', pos);
+            if (next == std::wstring::npos) next = path.size();
+            const auto part = path.substr(pos, next - pos);
+            if (!part.empty()) segments.emplace_back(part, path.substr(0, next));
             pos = next + 1;
         }
-        if (segments.empty()) segments.emplace_back(m_path, m_path);
+        if (segments.empty()) segments.emplace_back(path, path);
 
-        TabTitle().Text(segments.back().first);
         Title(segments.back().first + L" - Dora");
 
         auto crumbs = Breadcrumb().Children();
         crumbs.Clear();
-        auto faint = Application::Current().Resources().Lookup(box_value(L"DoraFaintBrush")).as<Media::Brush>();
-        auto divider = Application::Current().Resources().Lookup(box_value(L"DoraDividerBrush")).as<Media::Brush>();
+        auto faint = app_resource<Media::Brush>(L"DoraFaintBrush");
+        auto divider = app_resource<Media::Brush>(L"DoraDividerBrush");
 
         // Show at most the last three ancestors; the full path is one Ctrl+L away.
         const std::size_t first = segments.size() > 4 ? segments.size() - 4 : 0;
@@ -556,12 +840,13 @@ namespace winrt::Dora::implementation
             label.Text(segments[i].first);
             label.FontSize(15);
             Button button;
-            button.Style(Application::Current().Resources().Lookup(box_value(L"DoraQuietButton")).as<Style>());
+            button.Style(app_resource<Style>(L"DoraQuietButton"));
             button.Foreground(faint);
             button.Padding(ThicknessHelper::FromLengths(6, 0, 6, 0));
             button.Content(label);
             const std::wstring target = segments[i].second;
-            button.Click([this, target](auto&&, auto&&) { Navigate(target); });
+            const std::wstring child = segments[i + 1].first;
+            button.Click([this, target, child](auto&&, auto&&) { Navigate(target, true, child); });
             crumbs.Append(button);
 
             TextBlock slash;
@@ -596,6 +881,7 @@ namespace winrt::Dora::implementation
         CountText().Text(text);
 
         std::size_t selected = 0;
+        std::size_t selected_files = 0;
         std::uint64_t bytes = 0;
         for (auto const& range : FileList().SelectedRanges())
         {
@@ -604,17 +890,45 @@ namespace winrt::Dora::implementation
                 if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i)))
                 {
                     ++selected;
-                    bytes += e->size;
+                    if (!e->is_directory())
+                    {
+                        ++selected_files;
+                        bytes += e->size;
+                    }
                 }
             }
         }
-        SelectionText().Text(selected ? group_digits(selected) + L" selected · " + core::format_size(bytes) : L"");
+        // Folder sizes are not known (yet), so only show a size when files are part of the selection.
+        std::wstring selection;
+        if (selected) selection = group_digits(selected) + L" selected";
+        if (selected_files) selection += L" · " + core::format_size(bytes);
+        SelectionText().Text(selection);
     }
 
     void MainWindow::ShowMessage(std::wstring const& text)
     {
         ListMessage().Text(text);
         ListMessage().Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
+
+    void MainWindow::SelectByName(std::wstring const& name)
+    {
+        auto entries = m_source->Entries();
+        for (std::uint32_t i = 0; i < entries->size(); ++i)
+        {
+            if (same_path((*entries)[i].name, name))
+            {
+                FileList().SelectedIndex(static_cast<std::int32_t>(i));
+                FileList().ScrollIntoView(m_source->GetAt(i));
+                return;
+            }
+        }
+    }
+
+    std::int32_t MainWindow::FirstVisibleIndex()
+    {
+        if (auto panel = FileList().ItemsPanelRoot().try_as<ItemsStackPanel>()) return panel.FirstVisibleIndex();
+        return 0;
     }
 
     void MainWindow::OpenSelected()
@@ -627,17 +941,17 @@ namespace winrt::Dora::implementation
                 if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i))) picked.push_back(e);
             }
         }
-        if (picked.empty()) return;
+        if (picked.empty() || !m_active) return;
 
         if (picked.size() == 1 && picked.front()->is_directory())
         {
-            Navigate(join(m_path, picked.front()->name));
+            Navigate(join(m_active->path, picked.front()->name));
             return;
         }
         for (auto const* e : picked)
         {
             if (e->is_directory()) continue;
-            const std::wstring full = join(m_path, e->name);
+            const std::wstring full = join(m_active->path, e->name);
             SHELLEXECUTEINFOW info{ sizeof(info) };
             info.fMask = SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI;
             info.lpVerb = nullptr; // default verb
@@ -647,17 +961,43 @@ namespace winrt::Dora::implementation
         }
     }
 
+    void MainWindow::GoBack()
+    {
+        if (!m_active || m_active->back.empty()) return;
+        auto& tab = *m_active;
+        const auto from = tab.path;
+        tab.forward.push_back(from);
+        auto target = std::move(tab.back.back());
+        tab.back.pop_back();
+        // Coming back out of a subfolder: select it, as Explorer does.
+        auto select = same_path(parent_of(from), target) ? leaf_name(from) : std::wstring{};
+        Navigate(std::move(target), false, std::move(select));
+    }
+
+    void MainWindow::GoForward()
+    {
+        if (!m_active || m_active->forward.empty()) return;
+        auto& tab = *m_active;
+        tab.back.push_back(tab.path);
+        auto target = std::move(tab.forward.back());
+        tab.forward.pop_back();
+        Navigate(std::move(target), false);
+    }
+
     void MainWindow::GoUp()
     {
-        const auto parent = parent_of(m_path);
-        if (parent != m_path) Navigate(parent);
+        if (!m_active) return;
+        const auto from = m_active->path;
+        const auto parent = parent_of(from);
+        if (!same_path(parent, from)) Navigate(parent, true, leaf_name(from));
     }
 
     void MainWindow::ShowPathBox()
     {
+        if (!m_active) return;
         Breadcrumb().Visibility(Visibility::Collapsed);
         PathBox().Visibility(Visibility::Visible);
-        PathBox().Text(m_path);
+        PathBox().Text(m_active->path);
         PathBox().SelectAll();
         PathBox().Focus(FocusState::Programmatic);
     }
@@ -678,25 +1018,10 @@ namespace winrt::Dora::implementation
         std::fflush(m_log);
     }
 
-    // ---- event handlers -------------------------------------------------------------------
+    // ---- event handlers -----------------------------------------------------------------------
 
-    void MainWindow::OnBackClick(IInspectable const&, RoutedEventArgs const&)
-    {
-        if (m_back.empty()) return;
-        m_forward.push_back(m_path);
-        auto target = m_back.back();
-        m_back.pop_back();
-        Navigate(std::move(target), false);
-    }
-
-    void MainWindow::OnForwardClick(IInspectable const&, RoutedEventArgs const&)
-    {
-        if (m_forward.empty()) return;
-        m_back.push_back(m_path);
-        auto target = m_forward.back();
-        m_forward.pop_back();
-        Navigate(std::move(target), false);
-    }
+    void MainWindow::OnBackClick(IInspectable const&, RoutedEventArgs const&) { GoBack(); }
+    void MainWindow::OnForwardClick(IInspectable const&, RoutedEventArgs const&) { GoForward(); }
 
     void MainWindow::OnNameHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Name); }
     void MainWindow::OnModifiedHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Modified); }
@@ -755,33 +1080,93 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&) { HidePathBox(); }
 
-    void MainWindow::OnBackAccelerator(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
+    void MainWindow::OnAddTabClick(TabView const&, IInspectable const&)
     {
-        OnBackClick(nullptr, nullptr);
+        AddTab(known_folder(FOLDERID_Profile), {}, true);
+    }
+
+    void MainWindow::OnTabCloseRequested(TabView const&, TabViewTabCloseRequestedEventArgs const& args)
+    {
+        CloseTab(TabFor(args.Tab()));
+    }
+
+    void MainWindow::OnTabSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        if (auto tab = TabFor(Tabs().SelectedItem())) ActivateTab(tab);
+    }
+
+    void MainWindow::OnTabItemsChanged(TabView const&, Windows::Foundation::Collections::IVectorChangedEventArgs const&)
+    {
+        SaveSession(); // order changed (drag to reorder), or a tab was added/removed
+    }
+
+    void MainWindow::OnBackAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        GoBack();
         args.Handled(true);
     }
 
-    void MainWindow::OnForwardAccelerator(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
+    void MainWindow::OnForwardAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
-        OnForwardClick(nullptr, nullptr);
+        GoForward();
         args.Handled(true);
     }
 
-    void MainWindow::OnUpAccelerator(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
+    void MainWindow::OnUpAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
         GoUp();
         args.Handled(true);
     }
 
-    void MainWindow::OnRefreshAccelerator(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
+    void MainWindow::OnRefreshAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
-        Navigate(m_path, false);
+        if (m_active) StartLoad(m_active);
         args.Handled(true);
     }
 
-    void MainWindow::OnEditPathAccelerator(KeyboardAccelerator const&, KeyboardAcceleratorInvokedEventArgs const& args)
+    void MainWindow::OnEditPathAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
         ShowPathBox();
+        args.Handled(true);
+    }
+
+    void MainWindow::OnNewTabAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        AddTab(known_folder(FOLDERID_Profile), {}, true);
+        args.Handled(true);
+    }
+
+    void MainWindow::OnCloseTabAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        CloseTab(m_active);
+        args.Handled(true);
+    }
+
+    void MainWindow::OnReopenTabAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        ReopenClosedTab();
+        args.Handled(true);
+    }
+
+    void MainWindow::OnNextTabAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        const auto count = static_cast<std::int32_t>(Tabs().TabItems().Size());
+        if (count > 0) SelectTabAt((Tabs().SelectedIndex() + 1) % count);
+        args.Handled(true);
+    }
+
+    void MainWindow::OnPreviousTabAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        const auto count = static_cast<std::int32_t>(Tabs().TabItems().Size());
+        if (count > 0) SelectTabAt((Tabs().SelectedIndex() - 1 + count) % count);
+        args.Handled(true);
+    }
+
+    void MainWindow::OnTabNumberAccelerator(Accelerator const& sender, AcceleratorArgs const& args)
+    {
+        const auto key = static_cast<std::int32_t>(sender.Key()) - static_cast<std::int32_t>(Windows::System::VirtualKey::Number1);
+        // Ctrl+1..8 pick that tab; Ctrl+9 is always the last one (browser convention).
+        SelectTabAt(key >= 8 ? static_cast<std::int32_t>(Tabs().TabItems().Size()) - 1 : key);
         args.Handled(true);
     }
 }

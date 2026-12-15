@@ -17,8 +17,8 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 ## 1. Window & navigation
 
-- [M] Tabs: new, close, reorder by dragging, duplicate, reopen closed tab (Ctrl+Shift+T)
-- [M] Restore the previous session (tabs + paths) on start and after a crash
+- [M] ✅ Tabs: new, close, reorder by dragging, duplicate, reopen closed tab (Ctrl+Shift+T)
+- [M] ✅ Restore the previous session (tabs + paths) on start and after a crash
 - [M] Address bar: clickable breadcrumb, switches to text on click; autocomplete;
   accepts `%ENVVARS%`, `shell:` paths (`shell:Downloads`), UNC paths, quoted paths
 - [M] Back / Forward / Up / Refresh, per-tab history, mouse buttons 4/5

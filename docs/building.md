@@ -29,12 +29,16 @@ switches the registration when you move between Debug and Release.
 | `--sort=name\|modified\|size` | Start with that sort order |
 | `--exit-after-load` | Close as soon as the folder is on screen (scripted timing runs) |
 
+The open tabs are saved to `session.txt` next to the log (atomically, on every change) and restored at start.
+`dora <folder>` adds a tab to the restored session; `--exit-after-load` runs neither restore nor save.
+
 Timings are appended to `%LOCALAPPDATA%\Packages\Dora.FileManager_fx6pcnr735x2c\LocalState\perf.log`.
 
 ## Tools
 
 - `tools/make-corpus.ps1 -Root D:\Dev\dora-corpus`: test folders with 1k / 10k / 100k items.
 - `tools/screenshot.ps1 -Out shot.png`: captures the Dora window (also when it is behind other windows).
+- `tools/send-keys.ps1 '^t', '^l', 'D:\Dev{ENTER}'`: brings Dora to the front and types keys (scripted UI checks).
 - Core micro-benchmark: `$env:DORA_BENCH_DIR='D:\Dev\dora-corpus\flat-100k'; bin\x64\Release\Dora.Core.Tests\Dora.Core.Tests.exe -ts=bench --no-skip`
 
 ## Package versions

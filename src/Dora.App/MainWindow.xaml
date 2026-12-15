@@ -19,12 +19,27 @@
             <KeyboardAccelerator Key="F5" Invoked="OnRefreshAccelerator" />
             <KeyboardAccelerator Key="L" Modifiers="Control" Invoked="OnEditPathAccelerator" />
             <KeyboardAccelerator Key="D" Modifiers="Menu" Invoked="OnEditPathAccelerator" />
+            <KeyboardAccelerator Key="T" Modifiers="Control" Invoked="OnNewTabAccelerator" />
+            <KeyboardAccelerator Key="W" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
+            <KeyboardAccelerator Key="F4" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
+            <KeyboardAccelerator Key="T" Modifiers="Control,Shift" Invoked="OnReopenTabAccelerator" />
+            <KeyboardAccelerator Key="Tab" Modifiers="Control" Invoked="OnNextTabAccelerator" />
+            <KeyboardAccelerator Key="Tab" Modifiers="Control,Shift" Invoked="OnPreviousTabAccelerator" />
+            <KeyboardAccelerator Key="Number1" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number2" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number3" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number4" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number5" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number6" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number7" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number8" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
+            <KeyboardAccelerator Key="Number9" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
         </Grid.KeyboardAccelerators>
 
-        <!-- Title bar: logo, one tab (tabs come next), drag area. Caption buttons are drawn by Windows. -->
+        <!-- Title bar: logo, tabs, then an empty strip that drags the window.
+             Caption buttons (min/max/close) are drawn by Windows on top, right. -->
         <Grid x:Name="TitleBar" Grid.Row="0" Padding="16,0,0,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -33,13 +48,34 @@
                 <TextBlock Text="d" FontSize="11" FontWeight="Bold" Foreground="{StaticResource DoraWindowBrush}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0" />
             </Border>
-            <Border Grid.Column="1" Height="28" Padding="12,0" CornerRadius="8" VerticalAlignment="Center"
-                    Background="{StaticResource DoraActiveBrush}">
-                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <TextBlock x:Name="TabTitle" Text="Dora" FontWeight="Medium" VerticalAlignment="Center" />
-                    <Ellipse Width="6" Height="6" Fill="{StaticResource DoraAccentBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-            </Border>
+            <TabView x:Name="Tabs" Grid.Column="1" VerticalAlignment="Stretch" TabWidthMode="SizeToContent"
+                     CloseButtonOverlayMode="OnPointerOver" IsAddTabButtonVisible="True"
+                     CanReorderTabs="True" CanDragTabs="True" AllowDropTabs="True"
+                     AddTabButtonClick="OnAddTabClick" TabCloseRequested="OnTabCloseRequested"
+                     SelectionChanged="OnTabSelectionChanged" TabItemsChanged="OnTabItemsChanged">
+                <TabView.Resources>
+                    <!-- Quiet, text-only tabs (see the design canvas): no strip background, a soft pill when selected. -->
+                    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#1F1F23" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#1A1A1D" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#1A1A1D" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#9C9CA6" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#ECECEE" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPressed" Color="#ECECEE" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#ECECEE" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonForeground" Color="#9C9CA6" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonForegroundPointerOver" Color="#ECECEE" />
+                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonBackgroundPointerOver" Color="#2A2A31" />
+                    <SolidColorBrush x:Key="TabViewItemSeparator" Color="Transparent" />
+                    <SolidColorBrush x:Key="TabViewButtonForeground" Color="#9C9CA6" />
+                    <SolidColorBrush x:Key="TabViewButtonBackgroundPointerOver" Color="#1F1F23" />
+                    <SolidColorBrush x:Key="TabViewButtonForegroundPointerOver" Color="#ECECEE" />
+                </TabView.Resources>
+                <TabView.TabStripFooter>
+                    <Grid x:Name="DragRegion" Background="Transparent" MinWidth="120" />
+                </TabView.TabStripFooter>
+            </TabView>
         </Grid>
 
         <Grid Grid.Row="1">

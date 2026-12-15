@@ -40,11 +40,13 @@
     <ClInclude Include="include\dora\core\enumerate.h" />
     <ClInclude Include="include\dora\core\file_entry.h" />
     <ClInclude Include="include\dora\core\format.h" />
+    <ClInclude Include="include\dora\core\session.h" />
     <ClInclude Include="include\dora\core\sort.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\enumerate.cpp" />
     <ClCompile Include="src\format.cpp" />
+    <ClCompile Include="src\session.cpp" />
     <ClCompile Include="src\sort.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
