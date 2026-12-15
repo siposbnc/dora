@@ -68,6 +68,8 @@ namespace dora::app
     void FileListSource::Reset(EntrySnapshot entries, std::wstring folder)
     {
         m_folder = std::move(folder);
+        m_checked.clear();
+        m_cursor = -1;
         m_entries = entries ? std::move(entries) : std::make_shared<const EntryList>();
         m_items.clear();
         m_items.resize(m_entries->size());
@@ -104,9 +106,42 @@ namespace dora::app
                     item->SetIcon(icon);
                 }
             }
+            if (IsChecked(index)) item->SetChecked(true);
+            if (static_cast<std::int32_t>(index) == m_cursor) item->SetCursor(true);
             slot = item.as<IInspectable>();
         }
         return slot;
+    }
+
+    bool FileListSource::IsChecked(std::uint32_t index) const noexcept
+    {
+        const auto i = static_cast<std::int32_t>(index);
+        for (auto const& [first, last] : m_checked)
+        {
+            if (i >= first && i <= last) return true;
+        }
+        return false;
+    }
+
+    void FileListSource::SetCheckedRanges(std::vector<std::pair<std::int32_t, std::int32_t>> ranges)
+    {
+        m_checked = std::move(ranges);
+        for (std::uint32_t i = 0; i < m_items.size(); ++i)
+        {
+            if (m_items[i]) winrt::get_self<winrt::Dora::implementation::FileItem>(m_items[i].as<winrt::Dora::FileItem>())->SetChecked(IsChecked(i));
+        }
+    }
+
+    void FileListSource::SetCursor(std::int32_t index)
+    {
+        if (index == m_cursor) return;
+        auto set = [this](std::int32_t i, bool on) {
+            if (i >= 0 && static_cast<std::size_t>(i) < m_items.size() && m_items[static_cast<std::size_t>(i)])
+                winrt::get_self<winrt::Dora::implementation::FileItem>(m_items[static_cast<std::size_t>(i)].as<winrt::Dora::FileItem>())->SetCursor(on);
+        };
+        set(m_cursor, false);
+        m_cursor = index;
+        set(m_cursor, true);
     }
 
     std::uint32_t FileListSource::Size() const noexcept

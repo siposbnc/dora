@@ -12,5 +12,8 @@ namespace Dora
         Microsoft.UI.Xaml.Media.Brush IconBrush{ get; };
         Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };
         Boolean ShowGlyph{ get; };
+        Boolean ShowCheck{ get; };      // part of a multi-selection: the checkmark is visible and clickable
+        Double CheckOpacity{ get; };
+        Double CursorOpacity{ get; };   // keyboard cursor on this (unselected) row
     }
 }

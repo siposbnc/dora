@@ -6,7 +6,8 @@
     xmlns:local="using:Dora"
     Title="Dora">
 
-    <Grid x:Name="Root" RequestedTheme="Dark" Background="{StaticResource DoraWindowBrush}">
+    <Grid x:Name="Root" RequestedTheme="Dark" Background="{StaticResource DoraWindowBrush}"
+          KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
@@ -147,7 +148,7 @@
                 </Grid>
 
                 <!-- Column labels (click to sort) -->
-                <Grid Grid.Row="1" Padding="30,4,30,8" ColumnSpacing="16">
+                <Grid Grid.Row="1" Padding="50,4,30,8" ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="150" />
@@ -181,9 +182,21 @@
                 </Grid>
 
                 <!-- The file list -->
-                <ListView x:Name="FileList" Grid.Row="2" Padding="12,0,12,4" SelectionMode="Extended"
+                <ListView x:Name="FileList" Grid.Row="2" KeyboardAcceleratorPlacementMode="Hidden" Padding="12,0,12,4" SelectionMode="Extended"
                           IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped" KeyDown="OnFileListKeyDown"
-                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested">
+                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
+                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop">
+                    <ListView.KeyboardAccelerators>
+                        <!-- On the list only, so they never fire while typing a path. -->
+                        <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnCopyAccelerator" />
+                        <KeyboardAccelerator Key="X" Modifiers="Control" Invoked="OnCutAccelerator" />
+                        <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnPasteAccelerator" />
+                        <KeyboardAccelerator Key="Delete" Invoked="OnDeleteAccelerator" />
+                        <KeyboardAccelerator Key="Delete" Modifiers="Shift" Invoked="OnDeleteAccelerator" />
+                        <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="OnCopyPathAccelerator" />
+                        <KeyboardAccelerator Key="Enter" Modifiers="Menu" Invoked="OnPropertiesAccelerator" />
+                        <KeyboardAccelerator Key="N" Modifiers="Control,Shift" Invoked="OnNewFolderAccelerator" />
+                    </ListView.KeyboardAccelerators>
                     <ListView.Resources>
                         <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#222227" />
                         <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#322F47" />
@@ -195,7 +208,10 @@
                         <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                             <Setter Property="MinHeight" Value="34" />
                             <Setter Property="Height" Value="34" />
-                            <Setter Property="Padding" Value="18,0" />
+                            <Setter Property="Padding" Value="8,0,18,0" />
+                            <!-- No system focus rectangle; the template draws a quiet outline only for the
+                                 keyboard cursor on an unselected row (see UpdateFocusVisual). -->
+                            <Setter Property="UseSystemFocusVisuals" Value="False" />
                             <Setter Property="Margin" Value="0" />
                             <Setter Property="CornerRadius" Value="9" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -209,17 +225,31 @@
                                     <ColumnDefinition Width="150" />
                                     <ColumnDefinition Width="96" />
                                 </Grid.ColumnDefinitions>
-                                <Grid ColumnSpacing="12">
+                                <Border Grid.ColumnSpan="3" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
+                                        BorderBrush="#55555F" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="20" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                    <!-- Checkmark: only on rows of a multi-selection. Click it to drop that row. -->
+                                    <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick"
+                                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
+                                            IsTabStop="False" AutomationProperties.Name="Remove from selection">
+                                        <Button.OpacityTransition>
+                                            <ScalarTransition Duration="0:0:0.15" />
+                                        </Button.OpacityTransition>
+                                        <Border Width="16" Height="16" CornerRadius="5" Background="{StaticResource DoraAccentBrush}">
+                                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraWindowBrush}" />
+                                        </Border>
+                                    </Button>
+                                    <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
                                         <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}"
                                                   Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
                                         <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
                                     </Grid>
-                                    <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                    <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                Foreground="{StaticResource DoraTextBrush}">
                                         <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
                                     </TextBlock>
@@ -232,6 +262,12 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <!-- Drag-selection rectangle, drawn over the list -->
+                <Canvas x:Name="MarqueeLayer" Grid.Row="2" IsHitTestVisible="False">
+                    <Rectangle x:Name="Marquee" Visibility="Collapsed" RadiusX="4" RadiusY="4" StrokeThickness="1"
+                               Stroke="#9D8CFF" Fill="#269D8CFF" />
+                </Canvas>
 
                 <!-- Shown when a folder takes a while and nothing has arrived yet -->
                 <StackPanel x:Name="LoadingPanel" Grid.Row="2" Visibility="Collapsed" Spacing="12"

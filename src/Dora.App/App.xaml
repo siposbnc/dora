@@ -26,6 +26,25 @@
             <SolidColorBrush x:Key="DoraSelectionHoverBrush" Color="#38354F" />
             <FontFamily x:Key="DoraFont">Segoe UI Variable Text, Segoe UI</FontFamily>
 
+            <!-- The small checkmark at the start of rows in a multi-selection. -->
+            <Style x:Key="DoraRowCheck" TargetType="Button">
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Width" Value="20" />
+                <Setter Property="Height" Value="20" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <ContentPresenter Background="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
             <!-- Flat, quiet button used in the sidebar and headers. -->
             <Style x:Key="DoraQuietButton" TargetType="Button">
                 <Setter Property="Background" Value="Transparent" />

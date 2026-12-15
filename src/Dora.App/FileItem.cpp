@@ -53,6 +53,21 @@ namespace winrt::Dora::implementation
         m_glyph = GlyphFor(entry);
     }
 
+    void FileItem::SetChecked(bool checked)
+    {
+        if (m_checked == checked) return;
+        m_checked = checked;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ShowCheck" });
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"CheckOpacity" });
+    }
+
+    void FileItem::SetCursor(bool cursor)
+    {
+        if (m_cursor == cursor) return;
+        m_cursor = cursor;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"CursorOpacity" });
+    }
+
     void FileItem::SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon)
     {
         m_icon = icon;

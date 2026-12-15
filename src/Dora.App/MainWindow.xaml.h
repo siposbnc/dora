@@ -72,6 +72,10 @@ namespace winrt::Dora::implementation
         void OnFileListKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnFileListSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnFileListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+        void OnRowCheckClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnListDragEnter(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        void OnListDragOver(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        void OnListDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPathAreaTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
@@ -98,6 +102,13 @@ namespace winrt::Dora::implementation
         void OnNextTabAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnPreviousTabAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnTabNumberAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnCopyAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnCutAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnPasteAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnDeleteAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnCopyPathAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnPropertiesAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnNewFolderAccelerator(Accelerator const&, AcceleratorArgs const&);
 
     private:
         using clock = std::chrono::steady_clock;
@@ -141,6 +152,44 @@ namespace winrt::Dora::implementation
         void SelectByName(std::wstring const& name);
         std::int32_t FirstVisibleIndex();
         void OpenSelected();
+
+        // Selection helpers and file actions (menu + shortcuts)
+        std::vector<::dora::core::FileEntry> SelectedEntries();
+        std::vector<std::wstring> SelectedNames();
+        void UpdateChecks();
+        Microsoft::UI::Xaml::Controls::MenuFlyout BuildItemMenu(std::vector<::dora::core::FileEntry> const& picked);
+        Microsoft::UI::Xaml::Controls::MenuFlyout BuildBackgroundMenu();
+        void ShowClassicMenu(POINT screen, bool for_selection);
+        void CopySelection(bool cut);
+        void PasteHere();
+        void DeleteSelection(bool permanent);
+        void CopyPaths(bool quoted);
+        void ShowProperties();
+        fire_and_forget CreateNewItem(bool folder);
+
+        // Drag (marquee) selection
+        void OnListPointerPressed(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
+        void OnListPointerMoved(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
+        void OnListPointerReleased(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
+        void UpdateMarquee();
+        void EndMarquee();
+        Microsoft::UI::Xaml::Controls::ScrollViewer ListScroller();
+        bool IsSelected(std::int32_t index);
+        std::int32_t RowAt(Windows::Foundation::Point list_point);
+        void SetPressedRowLifted(bool lifted);
+        void UpdateFocusVisual();
+
+        // Dropping files into the list
+        struct DropPlan
+        {
+            bool valid = false;
+            bool move = false;
+            std::wstring target;
+        };
+        DropPlan PlanDrop(Windows::Foundation::Point list_point, Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers);
+        fire_and_forget FetchDragSources(Windows::ApplicationModel::DataTransfer::DataPackageView view);
+        fire_and_forget DropAsync(Microsoft::UI::Xaml::DragEventArgs args, DropPlan plan);
+        fire_and_forget FillDragData(Microsoft::UI::Xaml::DragStartingEventArgs args);
         void GoBack();
         void GoForward();
         void GoUp();
@@ -150,6 +199,30 @@ namespace winrt::Dora::implementation
 
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         HWND m_hwnd = nullptr;
+
+        // Drag selection state. Positions are in list-content coordinates (scroll offset included),
+        // so the rectangle stays anchored while the list auto-scrolls.
+        bool m_marqueeArmed = false;
+        bool m_marqueeActive = false;
+        bool m_marqueeAdditive = false;      // Ctrl held: add to the existing selection
+        Windows::Foundation::Point m_marqueeStart{};
+        Windows::Foundation::Point m_marqueeLast{};   // pointer, relative to the list (viewport)
+        std::vector<std::pair<std::int32_t, std::int32_t>> m_marqueeBase; // selection before the drag (Ctrl)
+        std::pair<std::int32_t, std::int32_t> m_marqueeRange{ -1, -1 };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_autoScroll{ nullptr };
+        Microsoft::UI::Xaml::Controls::ScrollViewer m_scroller{ nullptr };
+
+        // Press-and-hold on a row turns the next move into a file drag; a quick move selects.
+        std::int32_t m_pressIndex = -1;
+        bool m_dragArmed = false;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_holdTimer{ nullptr };
+
+        // Paths being dragged over the list (fetched asynchronously on DragEnter).
+        std::vector<std::wstring> m_dragSources;
+        std::wstring m_dragOutFolder;            // what we are dragging out
+        std::vector<std::wstring> m_dragOutNames;
+        Microsoft::UI::Xaml::UIElement::DragStarting_revoker m_dragStarting;
+        std::uint64_t m_dragGeneration = 0;
         com_ptr<::dora::app::FileListSource> m_source;
 
         std::vector<TabPtr> m_tabs;

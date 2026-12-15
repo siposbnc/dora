@@ -33,6 +33,13 @@ namespace dora::app
         EntrySnapshot Entries() const noexcept { return m_entries; }
         ::dora::core::FileEntry const* EntryAt(std::uint32_t index) const noexcept;
 
+        // Rows inside these [first, last] ranges show a checkmark (only used for multi-selection;
+        // pass none to hide all). Applies to existing rows and to rows created later.
+        void SetCheckedRanges(std::vector<std::pair<std::int32_t, std::int32_t>> ranges);
+
+        // Row that shows the keyboard-cursor outline (-1 = none).
+        void SetCursor(std::int32_t index);
+
         // IVector / IVectorView
         IInspectable GetAt(std::uint32_t index);
         std::uint32_t Size() const noexcept;
@@ -60,6 +67,9 @@ namespace dora::app
         std::wstring m_folder;
         IconCache m_iconCache;
         std::vector<IInspectable> m_items;     // lazily created row objects, same indices as m_entries
+        std::vector<std::pair<std::int32_t, std::int32_t>> m_checked;
+        std::int32_t m_cursor = -1;
+        bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
         winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };
         winrt::Microsoft::UI::Xaml::Media::Brush m_fileBrush{ nullptr };

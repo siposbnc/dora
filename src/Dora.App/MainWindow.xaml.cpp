@@ -5,10 +5,12 @@
 #endif
 
 #include "ShellMenu.h"
+#include "ShellOps.h"
 #include "dora/core/enumerate.h"
 #include "dora/core/format.h"
 
 #include <algorithm>
+#include <functional>
 #include <share.h>
 #include <cstdarg>
 #include <cwchar>
@@ -17,6 +19,7 @@ using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 using namespace Microsoft::UI::Xaml::Controls;
 using namespace Microsoft::UI::Xaml::Input;
+using Windows::Foundation::Collections::IVector;
 namespace core = ::dora::core;
 namespace app = ::dora::app;
 
@@ -194,6 +197,28 @@ namespace winrt::Dora::implementation
 
         BuildPlaces();
         LoadDrivesAsync();
+
+        // Drag selection. handledEventsToo: the rows handle pointer input themselves.
+        FileList().AddHandler(UIElement::PointerPressedEvent(),
+                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerPressed }), true);
+        FileList().AddHandler(UIElement::PointerMovedEvent(),
+                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
+        FileList().AddHandler(UIElement::PointerReleasedEvent(),
+                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
+        FileList().PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
+        FileList().GotFocus([this](auto&&, auto&&) { UpdateFocusVisual(); });
+        FileList().LostFocus([this](auto&&, auto&&) {
+            m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
+        });
+
+        // Mouse buttons 4/5: back/forward, anywhere in the window.
+        Root().AddHandler(UIElement::PointerPressedEvent(),
+                          box_value(PointerEventHandler([this](IInspectable const&, PointerRoutedEventArgs const& args) {
+                              const auto props = args.GetCurrentPoint(Root()).Properties();
+                              if (props.IsXButton1Pressed()) { GoBack(); args.Handled(true); }
+                              else if (props.IsXButton2Pressed()) { GoForward(); args.Handled(true); }
+                          })),
+                          true);
 
         // Command line: dora.exe [folder] [--sort=name|modified|size] [--exit-after-load]
         std::wstring start;
@@ -871,7 +896,14 @@ namespace winrt::Dora::implementation
                     FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ static_cast<std::int32_t>(i), 1 });
             }
             if (top_index) FileList().ScrollIntoView(m_source->GetAt(*top_index), ScrollIntoViewAlignment::Leading);
+            if (!tab->select_after_load.empty())
+            {
+                // e.g. a folder just made with New folder: select only it and bring it into view.
+                SelectByName(tab->select_after_load);
+                tab->select_after_load.clear();
+            }
             UpdateCounts();
+            UpdateChecks();
             return;
         }
         if (preserve_view)
@@ -1276,7 +1308,15 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::OnFileListSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&) { UpdateCounts(); }
+    void MainWindow::OnFileListSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    {
+        UpdateCounts();
+        UpdateChecks();
+        // After the list has applied the new selection state to the focused row.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            if (auto self = weak.get()) self->UpdateFocusVisual();
+        });
+    }
 
     void MainWindow::OnFileListContextRequested(UIElement const&, ContextRequestedEventArgs const& args)
     {
@@ -1329,36 +1369,44 @@ namespace winrt::Dora::implementation
             ::ClientToScreen(m_hwnd, &screen);
         }
 
-        std::vector<std::wstring> names;
-        bool single_folder = false;
-        for (auto const& range : FileList().SelectedRanges())
+        // Shift+right-click goes straight to the full Windows menu (the "extended" menu power
+        // users expect); everything else gets Dora's own short menu.
+        if (::GetKeyState(VK_SHIFT) < 0)
         {
-            for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
-            {
-                if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i)))
-                {
-                    names.push_back(e->name);
-                    single_folder = e->is_directory();
-                }
-            }
+            ShowClassicMenu(screen, index >= 0 || !by_mouse);
+            return;
         }
-        single_folder = single_folder && names.size() == 1;
 
-        // The menu runs a modal loop on this thread; open it one tick later so the selection
-        // change above is drawn first.
-        const bool extended = ::GetKeyState(VK_SHIFT) < 0;
-        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
-                                [weak = get_weak(), tab = m_active, names, screen, extended, single_folder]() {
-                                    auto self = weak.get();
-                                    if (!self || self->m_active != tab) return;
-                                    const auto picked = app::ShowShellMenu(self->m_hwnd, tab->path, names, screen, extended, single_folder);
-                                    switch (picked.action)
-                                    {
-                                    case app::ShellMenuResult::Action::OpenFolder: self->Navigate(picked.path); break;
-                                    case app::ShellMenuResult::Action::NewTab: self->AddTab(picked.path, tab->sort, true); break;
-                                    case app::ShellMenuResult::Action::None: break; // Windows did it; live updates show changes
-                                    }
-                                });
+        const auto picked = SelectedEntries();
+        auto menu = picked.empty() ? BuildBackgroundMenu() : BuildItemMenu(picked);
+        // Remember where the menu opened: "Classic context menu" reopens Windows' menu right there.
+        menu.Items().Append(MenuFlyoutSeparator{});
+        MenuFlyoutItem classic;
+        classic.Text(L"Classic context menu");
+        classic.Click([weak = get_weak(), screen, for_selection = !picked.empty()](auto&&, auto&&) {
+            if (auto self = weak.get()) self->ShowClassicMenu(screen, for_selection);
+        });
+        menu.Items().Append(classic);
+
+        Primitives::FlyoutShowOptions options;
+        if (by_mouse)
+        {
+            Windows::Foundation::Point at{};
+            args.TryGetPosition(FileList(), at);
+            options.Position(at);
+        }
+        else
+        {
+            UIElement anchor = FileList();
+            for (auto const& range : FileList().SelectedRanges())
+            {
+                if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
+                break;
+            }
+            options.Position(anchor.TransformToVisual(FileList()).TransformPoint({ 48, 24 }));
+        }
+        options.ShowMode(Primitives::FlyoutShowMode::Standard);
+        menu.ShowAt(FileList(), options);
     }
 
     void MainWindow::OnPathBoxKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
@@ -1505,5 +1553,645 @@ namespace winrt::Dora::implementation
         // Ctrl+1..8 pick that tab; Ctrl+9 is always the last one (browser convention).
         SelectTabAt(key >= 8 ? static_cast<std::int32_t>(Tabs().TabItems().Size()) - 1 : key);
         args.Handled(true);
+    }
+
+    // ---- selection, menus and file actions ----------------------------------------------------
+
+    std::vector<core::FileEntry> MainWindow::SelectedEntries()
+    {
+        std::vector<core::FileEntry> picked;
+        for (auto const& range : FileList().SelectedRanges())
+        {
+            for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
+            {
+                if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i))) picked.push_back(*e);
+            }
+        }
+        return picked;
+    }
+
+    std::vector<std::wstring> MainWindow::SelectedNames()
+    {
+        std::vector<std::wstring> names;
+        for (auto const& e : SelectedEntries()) names.push_back(e.name);
+        return names;
+    }
+
+    void MainWindow::UpdateChecks()
+    {
+        // Checkmarks only make sense when more than one row is selected.
+        std::vector<std::pair<std::int32_t, std::int32_t>> ranges;
+        std::int64_t count = 0;
+        for (auto const& range : FileList().SelectedRanges())
+        {
+            ranges.emplace_back(range.FirstIndex(), range.LastIndex());
+            count += static_cast<std::int64_t>(range.Length());
+        }
+        if (count < 2) ranges.clear();
+        m_source->SetCheckedRanges(std::move(ranges));
+    }
+
+    MenuFlyout MainWindow::BuildItemMenu(std::vector<core::FileEntry> const& picked)
+    {
+        MenuFlyout menu;
+        auto add = [&](IVector<MenuFlyoutItemBase> const& items, wchar_t const* text, wchar_t const* glyph, wchar_t const* keys,
+                       std::function<void(MainWindow&)> action) {
+            MenuFlyoutItem item;
+            item.Text(text);
+            if (glyph)
+            {
+                FontIcon icon;
+                icon.Glyph(glyph);
+                item.Icon(icon);
+            }
+            if (keys) item.KeyboardAcceleratorTextOverride(keys);
+            item.Click([weak = get_weak(), action](auto&&, auto&&) {
+                if (auto self = weak.get()) action(*self);
+            });
+            items.Append(item);
+        };
+        auto items = menu.Items();
+        const bool single = picked.size() == 1;
+        const bool single_folder = single && picked.front().is_directory();
+        const bool single_file = single && !picked.front().is_directory();
+        const std::wstring first_path = join(m_active->path, picked.front().name);
+
+        add(items, L"Open", L"\uE8E5", L"Enter", [](MainWindow& w) { w.OpenSelected(); });
+        if (single_folder)
+            add(items, L"Open in new tab", L"\uE8A7", nullptr, [first_path](MainWindow& w) { w.AddTab(first_path, w.m_active->sort, true); });
+        if (single_file)
+            add(items, L"Open with…", L"\uE7AC", nullptr, [first_path](MainWindow& w) { app::shell::OpenWith(w.m_hwnd, first_path); });
+        items.Append(MenuFlyoutSeparator{});
+        add(items, L"Cut", L"\uE8C6", L"Ctrl+X", [](MainWindow& w) { w.CopySelection(true); });
+        add(items, L"Copy", L"\uE8C8", L"Ctrl+C", [](MainWindow& w) { w.CopySelection(false); });
+        add(items, L"Delete", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(false); });
+        items.Append(MenuFlyoutSeparator{});
+        add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
+        add(items, L"Properties", L"\uE946", L"Alt+Enter", [](MainWindow& w) { w.ShowProperties(); });
+
+        MenuFlyoutSubItem more;
+        more.Text(L"More");
+        add(more.Items(), L"Copy as \"path\"", nullptr, nullptr, [](MainWindow& w) { w.CopyPaths(true); });
+        add(more.Items(), L"Create shortcut", nullptr, nullptr, [](MainWindow& w) {
+            app::shell::InvokeVerb(w.m_hwnd, w.m_active->path, w.SelectedNames(), "link");
+        });
+        add(more.Items(), L"Delete permanently", nullptr, L"Shift+Del", [](MainWindow& w) { w.DeleteSelection(true); });
+        if (single_folder)
+            add(more.Items(), L"Open in Terminal", nullptr, nullptr, [first_path](MainWindow&) { app::shell::OpenTerminal(first_path); });
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(more);
+        return menu;
+    }
+
+    MenuFlyout MainWindow::BuildBackgroundMenu()
+    {
+        MenuFlyout menu;
+        auto add = [&](IVector<MenuFlyoutItemBase> const& items, wchar_t const* text, wchar_t const* glyph, wchar_t const* keys,
+                       std::function<void(MainWindow&)> action, bool enabled = true) {
+            MenuFlyoutItem item;
+            item.Text(text);
+            item.IsEnabled(enabled);
+            if (glyph)
+            {
+                FontIcon icon;
+                icon.Glyph(glyph);
+                item.Icon(icon);
+            }
+            if (keys) item.KeyboardAcceleratorTextOverride(keys);
+            item.Click([weak = get_weak(), action](auto&&, auto&&) {
+                if (auto self = weak.get()) action(*self);
+            });
+            items.Append(item);
+        };
+        auto items = menu.Items();
+        const auto folder = m_active->path;
+        add(items, L"New folder", L"\uE8F4", L"Ctrl+Shift+N", [](MainWindow& w) { w.CreateNewItem(true); });
+        if (app::shell::CanPaste()) add(items, L"Paste", L"\uE77F", L"Ctrl+V", [](MainWindow& w) { w.PasteHere(); });
+        items.Append(MenuFlyoutSeparator{});
+        add(items, L"Open in Terminal", L"\uE756", nullptr, [folder](MainWindow&) { app::shell::OpenTerminal(folder); });
+        add(items, L"Copy path", L"\uE71B", nullptr, [folder](MainWindow&) {
+            Windows::ApplicationModel::DataTransfer::DataPackage package;
+            package.SetText(folder);
+            Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+        });
+
+        MenuFlyoutSubItem more;
+        more.Text(L"More");
+        add(more.Items(), L"New text document", nullptr, nullptr, [](MainWindow& w) { w.CreateNewItem(false); });
+        add(more.Items(), L"Properties", nullptr, nullptr, [folder](MainWindow& w) {
+            // Properties of the folder itself: ask its parent for the "properties" verb.
+            const auto parent = parent_of(folder);
+            if (!same_path(parent, folder)) app::shell::InvokeVerb(w.m_hwnd, parent, { leaf_name(folder) }, "properties");
+        });
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(more);
+        return menu;
+    }
+
+    void MainWindow::ShowClassicMenu(POINT screen, bool for_selection)
+    {
+        if (!m_active) return;
+        std::vector<std::wstring> names;
+        bool single_folder = false;
+        if (for_selection)
+        {
+            for (auto const& e : SelectedEntries())
+            {
+                names.push_back(e.name);
+                single_folder = e.is_directory();
+            }
+        }
+        single_folder = single_folder && names.size() == 1;
+        // The Windows menu runs a modal loop on this thread; open it one tick later so pending
+        // drawing (selection, our flyout closing) happens first.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                [weak = get_weak(), tab = m_active, names, screen, single_folder]() {
+                                    auto self = weak.get();
+                                    if (!self || self->m_active != tab) return;
+                                    const auto picked = app::ShowShellMenu(self->m_hwnd, tab->path, names, screen, true, single_folder);
+                                    switch (picked.action)
+                                    {
+                                    case app::ShellMenuResult::Action::OpenFolder: self->Navigate(picked.path); break;
+                                    case app::ShellMenuResult::Action::NewTab: self->AddTab(picked.path, tab->sort, true); break;
+                                    case app::ShellMenuResult::Action::None: break; // Windows did it; live updates show changes
+                                    }
+                                });
+    }
+
+    void MainWindow::CopySelection(bool cut)
+    {
+        if (auto names = SelectedNames(); !names.empty()) app::shell::CopyToClipboard(m_hwnd, m_active->path, names, cut);
+    }
+
+    void MainWindow::PasteHere()
+    {
+        if (m_active && app::shell::CanPaste()) app::shell::PasteInto(m_hwnd, m_active->path);
+    }
+
+    void MainWindow::DeleteSelection(bool permanent)
+    {
+        if (auto names = SelectedNames(); !names.empty()) app::shell::Delete(m_hwnd, m_active->path, names, permanent);
+    }
+
+    void MainWindow::CopyPaths(bool quoted)
+    {
+        std::wstring text;
+        for (auto const& name : SelectedNames())
+        {
+            if (!text.empty()) text += L"\r\n";
+            const auto full = join(m_active->path, name);
+            text += quoted ? L"\"" + full + L"\"" : full;
+        }
+        if (text.empty()) return;
+        Windows::ApplicationModel::DataTransfer::DataPackage package;
+        package.SetText(text);
+        Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(package);
+    }
+
+    void MainWindow::ShowProperties()
+    {
+        if (auto names = SelectedNames(); !names.empty()) app::shell::InvokeVerb(m_hwnd, m_active->path, names, "properties");
+    }
+
+    fire_and_forget MainWindow::CreateNewItem(bool folder)
+    {
+        if (!m_active) co_return;
+        auto weak = get_weak();
+        auto tab = m_active;
+        const auto where = tab->path;
+        co_await resume_background();
+        const auto name = folder ? app::shell::CreateNewFolder(where) : app::shell::CreateNewTextFile(where);
+        co_await wil::resume_foreground(m_dispatcher);
+        auto self = weak.get();
+        if (!self || name.empty()) co_return;
+        // The live update that follows shows it; select it then (rename comes with file operations).
+        if (same_path(tab->path, where)) tab->select_after_load = name;
+    }
+
+    void MainWindow::OnRowCheckClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        // The checkmark removes just that row from the multi-selection.
+        for (auto node = sender.try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (auto container = node.try_as<ListViewItem>())
+            {
+                const auto index = FileList().IndexFromContainer(container);
+                if (index >= 0) FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ index, 1 });
+                return;
+            }
+        }
+    }
+
+    void MainWindow::OnCopyAccelerator(Accelerator const&, AcceleratorArgs const& args) { CopySelection(false); args.Handled(true); }
+    void MainWindow::OnCutAccelerator(Accelerator const&, AcceleratorArgs const& args) { CopySelection(true); args.Handled(true); }
+    void MainWindow::OnPasteAccelerator(Accelerator const&, AcceleratorArgs const& args) { PasteHere(); args.Handled(true); }
+    void MainWindow::OnDeleteAccelerator(Accelerator const& sender, AcceleratorArgs const& args)
+    {
+        DeleteSelection(sender.Modifiers() == Windows::System::VirtualKeyModifiers::Shift);
+        args.Handled(true);
+    }
+    void MainWindow::OnCopyPathAccelerator(Accelerator const&, AcceleratorArgs const& args) { CopyPaths(false); args.Handled(true); }
+    void MainWindow::OnPropertiesAccelerator(Accelerator const&, AcceleratorArgs const& args) { ShowProperties(); args.Handled(true); }
+    void MainWindow::OnNewFolderAccelerator(Accelerator const&, AcceleratorArgs const& args) { CreateNewItem(true); args.Handled(true); }
+
+    // ---- drag (marquee) selection -------------------------------------------------------------
+    //
+    // Rows are a fixed 34 px tall, so the rows under the rectangle follow from its position and
+    // the scroll offset alone; no hit-testing of containers is needed, and it works for rows
+    // that are scrolled out of view (and so have no container) while the list auto-scrolls.
+
+    namespace
+    {
+        constexpr double row_height = 34.0;
+        constexpr double drag_threshold = 6.0;
+    }
+
+    ScrollViewer MainWindow::ListScroller()
+    {
+        if (m_scroller) return m_scroller;
+        std::vector<DependencyObject> stack{ FileList() };
+        while (!stack.empty())
+        {
+            auto node = stack.back();
+            stack.pop_back();
+            if (auto scroller = node.try_as<ScrollViewer>()) return m_scroller = scroller;
+            const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
+            for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
+        }
+        return nullptr;
+    }
+
+    void MainWindow::OnListPointerPressed(IInspectable const&, PointerRoutedEventArgs const& args)
+    {
+        const auto point = args.GetCurrentPoint(FileList());
+        if (!point.Properties().IsLeftButtonPressed()) return;
+        // Not when the press is on a row's checkmark, the scrollbar, or the header.
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != FileList();
+             node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (node.try_as<Button>() || node.try_as<Primitives::ScrollBar>()) return;
+        }
+        auto scroller = ListScroller();
+        const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+        m_marqueeArmed = true;
+        m_marqueeActive = false;
+        m_marqueeLast = point.Position();
+        m_marqueeStart = { point.Position().X, static_cast<float>(point.Position().Y + offset) };
+        m_marqueeAdditive = (args.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) == Windows::System::VirtualKeyModifiers::Control;
+        m_marqueeRange = { -1, -1 };
+
+        // Pressed on a row? Holding still for a moment picks it up for a file drag.
+        m_pressIndex = -1;
+        m_dragArmed = false;
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != FileList();
+             node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (auto container = node.try_as<ListViewItem>())
+            {
+                m_pressIndex = FileList().IndexFromContainer(container);
+                break;
+            }
+        }
+        if (m_pressIndex >= 0)
+        {
+            if (!m_holdTimer)
+            {
+                m_holdTimer = m_dispatcher.CreateTimer();
+                m_holdTimer.IsRepeating(false);
+                m_holdTimer.Interval(std::chrono::milliseconds(180));
+                m_holdTimer.Tick([weak = get_weak()](auto&&, auto&&) {
+                    auto self = weak.get();
+                    if (!self || !self->m_marqueeArmed || self->m_marqueeActive) return;
+                    self->m_dragArmed = true;
+                    self->SetPressedRowLifted(true); // feedback: the row is picked up
+                });
+            }
+            m_holdTimer.Stop();
+            m_holdTimer.Start();
+        }
+    }
+
+    void MainWindow::OnListPointerMoved(IInspectable const&, PointerRoutedEventArgs const& args)
+    {
+        if (!m_marqueeArmed) return;
+        const auto point = args.GetCurrentPoint(FileList());
+        if (!point.Properties().IsLeftButtonPressed())
+        {
+            EndMarquee();
+            return;
+        }
+        m_marqueeLast = point.Position();
+        if (!m_marqueeActive)
+        {
+            auto scroller = ListScroller();
+            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+            const double dx = m_marqueeLast.X - m_marqueeStart.X;
+            const double dy = m_marqueeLast.Y + offset - m_marqueeStart.Y;
+            if (dx * dx + dy * dy < drag_threshold * drag_threshold) return;
+
+            if (m_holdTimer) m_holdTimer.Stop();
+            if (m_dragArmed)
+            {
+                // Held, then moved: drag the files. The pressed row joins the selection if needed.
+                const auto index = m_pressIndex;
+                EndMarquee();
+                if (!IsSelected(index)) FileList().SelectedIndex(index);
+                const auto names = SelectedNames();
+                FileList().ReleasePointerCaptures();
+                args.Handled(true);
+                if (names.empty() || !m_active) return;
+                // XAML's own drag (not OLE DoDragDrop: its loop misses the button release under
+                // WinUI's pointer input). The data is filled in OnListDragStarting.
+                m_dragOutFolder = m_active->path;
+                m_dragOutNames = names;
+                // Drag from the pressed row so the drag image is that row (not the whole list).
+                UIElement source = FileList();
+                if (auto row = FileList().ContainerFromIndex(index).try_as<UIElement>()) source = row;
+                m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { FillDragData(e); });
+                source.StartDragAsync(args.GetCurrentPoint(source)); // completes when dropped; live updates show the result
+                return;
+            }
+
+            m_marqueeActive = true;
+            FileList().CapturePointer(args.Pointer());
+            // Ctrl+drag adds to what was selected before; a plain drag starts a new selection.
+            m_marqueeBase.clear();
+            if (m_marqueeAdditive)
+            {
+                for (auto const& r : FileList().SelectedRanges()) m_marqueeBase.emplace_back(r.FirstIndex(), r.LastIndex());
+            }
+            Marquee().Visibility(Visibility::Visible);
+            if (!m_autoScroll)
+            {
+                m_autoScroll = m_dispatcher.CreateTimer();
+                m_autoScroll.Interval(std::chrono::milliseconds(30));
+                m_autoScroll.Tick([weak = get_weak()](auto&&, auto&&) {
+                    auto self = weak.get();
+                    if (!self || !self->m_marqueeActive) return;
+                    // Near the top/bottom edge: scroll, faster the further out the pointer is.
+                    const double height = self->FileList().ActualHeight();
+                    const double y = self->m_marqueeLast.Y;
+                    double step = 0;
+                    if (y < 24) step = -std::min(60.0, 24 - y + 6);
+                    else if (y > height - 24) step = std::min(60.0, y - (height - 24) + 6);
+                    if (step == 0) return;
+                    if (auto scroller = self->ListScroller())
+                    {
+                        scroller.ChangeView(nullptr, scroller.VerticalOffset() + step, nullptr, true);
+                        self->UpdateMarquee();
+                    }
+                });
+            }
+            m_autoScroll.Start();
+        }
+        UpdateMarquee();
+        args.Handled(true);
+    }
+
+    void MainWindow::OnListPointerReleased(IInspectable const&, PointerRoutedEventArgs const& args)
+    {
+        if (m_marqueeActive)
+        {
+            FileList().ReleasePointerCapture(args.Pointer());
+            args.Handled(true);
+        }
+        EndMarquee();
+    }
+
+    void MainWindow::EndMarquee()
+    {
+        if (m_holdTimer) m_holdTimer.Stop();
+        if (m_dragArmed) SetPressedRowLifted(false);
+        m_dragArmed = false;
+        m_marqueeArmed = false;
+        m_marqueeActive = false;
+        if (m_autoScroll) m_autoScroll.Stop();
+        Marquee().Visibility(Visibility::Collapsed);
+    }
+
+    void MainWindow::UpdateMarquee()
+    {
+        auto scroller = ListScroller();
+        const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+        const double top_content = std::min<double>(m_marqueeStart.Y, m_marqueeLast.Y + offset);
+        const double bottom_content = std::max<double>(m_marqueeStart.Y, m_marqueeLast.Y + offset);
+        const double left = std::min<double>(m_marqueeStart.X, m_marqueeLast.X);
+        const double right = std::max<double>(m_marqueeStart.X, m_marqueeLast.X);
+
+        // Draw it (viewport coordinates; clipped to the list area by the overlay canvas).
+        const double top_view = std::max(0.0, top_content - offset);
+        const double bottom_view = std::min(FileList().ActualHeight(), bottom_content - offset);
+        Canvas::SetLeft(Marquee(), left);
+        Canvas::SetTop(Marquee(), top_view);
+        Marquee().Width(std::max(1.0, right - left));
+        Marquee().Height(std::max(1.0, bottom_view - top_view));
+
+        // Rows it touches.
+        const auto count = static_cast<std::int32_t>(m_source->Size());
+        if (count == 0) return;
+        std::int32_t first = static_cast<std::int32_t>(top_content / row_height);
+        std::int32_t last = static_cast<std::int32_t>(bottom_content / row_height);
+        first = std::clamp(first, 0, count - 1);
+        last = std::clamp(last, 0, count - 1);
+        if (top_content >= count * row_height) return; // entirely below the last row
+        if (std::pair{ first, last } == m_marqueeRange) return;
+        m_marqueeRange = { first, last };
+
+        FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
+        for (auto const& [a, b] : m_marqueeBase)
+            FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
+        FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first, static_cast<std::uint32_t>(last - first + 1) });
+    }
+
+    bool MainWindow::IsSelected(std::int32_t index)
+    {
+        for (auto const& range : FileList().SelectedRanges())
+        {
+            if (index >= range.FirstIndex() && index <= range.LastIndex()) return true;
+        }
+        return false;
+    }
+
+    std::int32_t MainWindow::RowAt(Windows::Foundation::Point list_point)
+    {
+        auto scroller = ListScroller();
+        const double y = list_point.Y + (scroller ? scroller.VerticalOffset() : 0.0);
+        const auto index = static_cast<std::int32_t>(y / row_height);
+        return y >= 0 && index < static_cast<std::int32_t>(m_source->Size()) ? index : -1;
+    }
+
+    void MainWindow::SetPressedRowLifted(bool lifted)
+    {
+        if (m_pressIndex < 0) return;
+        if (auto container = FileList().ContainerFromIndex(m_pressIndex).try_as<UIElement>()) container.Opacity(lifted ? 0.6 : 1.0);
+    }
+
+    void MainWindow::UpdateFocusVisual()
+    {
+        // The keyboard cursor only needs an outline when it sits on a row that is not selected
+        // (Ctrl+arrows); on a selected row the highlight already shows where it is. Drawn by the
+        // row template (CursorOpacity), not the system focus rectangle, so it updates reliably.
+        std::int32_t cursor = -1;
+        if (auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<ListViewItem>())
+        {
+            const auto index = FileList().IndexFromContainer(focused);
+            if (index >= 0 && !IsSelected(index)) cursor = index;
+        }
+        m_source->SetCursor(cursor);
+    }
+
+    // ---- dropping files into the list ---------------------------------------------------------
+
+    namespace
+    {
+        // "D:" or "\\server\share": items on the same volume are moved by default, like Explorer.
+        std::wstring volume_of(std::wstring const& path)
+        {
+            if (path.size() >= 2 && path[1] == L':') return path.substr(0, 2);
+            if (path.starts_with(L"\\\\"))
+            {
+                const auto server = path.find(L'\\', 2);
+                const auto share = server == std::wstring::npos ? std::wstring::npos : path.find(L'\\', server + 1);
+                return path.substr(0, share);
+            }
+            return path;
+        }
+    }
+
+    fire_and_forget MainWindow::FetchDragSources(Windows::ApplicationModel::DataTransfer::DataPackageView view)
+    {
+        auto weak = get_weak();
+        const auto generation = ++m_dragGeneration;
+        m_dragSources.clear();
+        if (!view.Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())) co_return;
+        std::vector<std::wstring> paths;
+        try
+        {
+            for (auto const& item : co_await view.GetStorageItemsAsync()) paths.emplace_back(item.Path());
+        }
+        catch (...)
+        {
+            co_return;
+        }
+        auto self = weak.get();
+        if (self && self->m_dragGeneration == generation) self->m_dragSources = std::move(paths);
+    }
+
+    MainWindow::DropPlan MainWindow::PlanDrop(Windows::Foundation::Point list_point,
+                                              Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers)
+    {
+        using Modifiers = Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers;
+        DropPlan plan;
+        if (!m_active) return plan;
+
+        // Over a folder row: into that folder. Anywhere else: into the folder on screen.
+        plan.target = m_active->path;
+        if (const auto row = RowAt(list_point); row >= 0)
+        {
+            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(row)); e && e->is_directory()) plan.target = join(m_active->path, e->name);
+        }
+
+        if ((modifiers & Modifiers::Shift) == Modifiers::Shift) plan.move = true;
+        else if ((modifiers & Modifiers::Control) == Modifiers::Control) plan.move = false;
+        else plan.move = !m_dragSources.empty() && same_path(volume_of(m_dragSources.front()), volume_of(plan.target));
+
+        plan.valid = true;
+        for (auto const& source : m_dragSources)
+        {
+            // A folder cannot go into itself, and moving files to where they already are is a no-op.
+            if (same_path(source, plan.target)) plan.valid = false;
+            if (plan.move && same_path(parent_of(source), plan.target)) plan.valid = false;
+        }
+        return plan;
+    }
+
+    fire_and_forget MainWindow::FillDragData(DragStartingEventArgs args)
+    {
+        // Real files on the drag, so Explorer, the desktop, mail and other apps accept them.
+        using Windows::Storage::IStorageItem;
+        auto weak = get_weak();
+        auto deferral = args.GetDeferral();
+        // Never let a failure here escape: in a fire_and_forget it would end the process.
+        try
+        {
+        args.Data().RequestedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy |
+                                       Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move |
+                                       Windows::ApplicationModel::DataTransfer::DataPackageOperation::Link);
+        const auto folder = m_dragOutFolder;
+        const auto names = m_dragOutNames;
+        std::vector<IStorageItem> items;
+        for (auto const& name : names)
+        {
+            const auto path = join(folder, name);
+            try
+            {
+                const DWORD attributes = ::GetFileAttributesW(core::to_extended_length_path(path).c_str());
+                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                    items.push_back(co_await Windows::Storage::StorageFolder::GetFolderFromPathAsync(path));
+                else
+                    items.push_back(co_await Windows::Storage::StorageFile::GetFileFromPathAsync(path));
+            }
+            catch (...)
+            {
+                // Vanished or inaccessible: drag the rest.
+            }
+        }
+        if (items.empty()) args.Cancel(true);
+        else args.Data().SetStorageItems(items);
+        }
+        catch (...)
+        {
+            args.Cancel(true);
+        }
+        deferral.Complete();
+    }
+
+    void MainWindow::OnListDragEnter(IInspectable const&, DragEventArgs const& args)
+    {
+        FetchDragSources(args.DataView());
+    }
+
+    void MainWindow::OnListDragOver(IInspectable const&, DragEventArgs const& args)
+    {
+        using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+        if (!args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
+        {
+            args.AcceptedOperation(Op::None);
+            return;
+        }
+        const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
+        if (!plan.valid)
+        {
+            args.AcceptedOperation(Op::None);
+            return;
+        }
+        args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
+        args.DragUIOverride().Caption((plan.move ? L"Move to " : L"Copy to ") + leaf_name(plan.target));
+        args.DragUIOverride().IsCaptionVisible(true);
+    }
+
+    void MainWindow::OnListDrop(IInspectable const&, DragEventArgs const& args)
+    {
+        const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
+        if (plan.valid) DropAsync(args, plan);
+    }
+
+    fire_and_forget MainWindow::DropAsync(DragEventArgs args, DropPlan plan)
+    {
+        auto weak = get_weak();
+        auto deferral = args.GetDeferral();
+        std::vector<std::wstring> paths;
+        try
+        {
+            for (auto const& item : co_await args.DataView().GetStorageItemsAsync()) paths.emplace_back(item.Path());
+        }
+        catch (...)
+        {
+        }
+        deferral.Complete();
+        auto self = weak.get();
+        if (!self || paths.empty()) co_return;
+        // Windows' own engine: progress, conflicts and undo like Explorer. Live updates show the result.
+        app::shell::TransferPaths(self->m_hwnd, paths, plan.target, plan.move);
     }
 }

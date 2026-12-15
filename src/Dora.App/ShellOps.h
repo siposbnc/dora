@@ -1,0 +1,40 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+// File actions done the Windows way (same dialogs, undo, Recycle Bin and conflict handling as
+// Explorer). Anything that can take long runs on its own STA thread so the window never waits.
+namespace dora::app::shell
+{
+    // Runs a canonical shell verb ("properties", "link"...) on items in `folder`. UI thread.
+    bool InvokeVerb(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, char const* verb);
+
+    // Puts the items on the clipboard as files (paste works in Explorer and other apps too).
+    void CopyToClipboard(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool cut);
+
+    // Starts a Windows drag of the items (drop them in Explorer, on the desktop, into mail...).
+    // Runs the drag loop and returns when the drop is done. UI thread, mouse button down.
+    // Returns the HRESULT of the drag loop (DRAGDROP_S_DROP / DRAGDROP_S_CANCEL...) and the effect.
+    long DragItems(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, unsigned long* effect = nullptr);
+
+    // Copies or moves full paths into destination (used for drops). Background thread.
+    void TransferPaths(HWND owner, std::vector<std::wstring> const& sources, std::wstring const& destination, bool move);
+
+    // True when the clipboard holds files.
+    bool CanPaste();
+
+    // Pastes clipboard files into `folder` (copy, or move after a cut). Background thread.
+    void PasteInto(HWND owner, std::wstring const& folder);
+
+    // To the Recycle Bin, or permanently (Windows asks first). Background thread.
+    void Delete(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool permanent);
+
+    void OpenWith(HWND owner, std::wstring const& file);
+    void OpenTerminal(std::wstring const& folder);
+
+    // Creates "New folder" / "New folder (2)"... or an empty file. Returns the name used, or
+    // empty on failure. Blocking file I/O: call from a background thread.
+    std::wstring CreateNewFolder(std::wstring const& folder);
+    std::wstring CreateNewTextFile(std::wstring const& folder);
+}

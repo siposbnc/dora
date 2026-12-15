@@ -19,6 +19,11 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Xaml::Media::Brush IconBrush() const { return m_iconBrush; }
         Microsoft::UI::Xaml::Media::ImageSource Icon() const { return m_icon; }
         bool ShowGlyph() const { return m_icon == nullptr; }
+        bool ShowCheck() const { return m_checked; }
+        double CheckOpacity() const { return m_checked ? 1.0 : 0.0; }
+        void SetChecked(bool checked);
+        double CursorOpacity() const { return m_cursor ? 1.0 : 0.0; }
+        void SetCursor(bool cursor);
 
         // UI thread. Swaps the placeholder glyph for the real icon.
         void SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon);
@@ -40,6 +45,8 @@ namespace winrt::Dora::implementation
         hstring m_glyph;
         Microsoft::UI::Xaml::Media::Brush m_iconBrush{ nullptr };
         Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };
+        bool m_checked = false;
+        bool m_cursor = false;
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
     };
 }
