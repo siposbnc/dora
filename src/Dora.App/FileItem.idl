@@ -1,0 +1,13 @@
+namespace Dora
+{
+    // One row in the file list. Created lazily, only for rows the list actually shows.
+    runtimeclass FileItem
+    {
+        String Stem{ get; };
+        String Extension{ get; };
+        String Modified{ get; };
+        String Size{ get; };
+        String Glyph{ get; };
+        Microsoft.UI.Xaml.Media.Brush IconBrush{ get; };
+    }
+}

@@ -106,6 +106,13 @@ TEST_CASE("sort by size, ties broken by name")
     CHECK(names(v) == std::vector<std::wstring>{ L"dir", L"small-a", L"small-b", L"big" });
 }
 
+TEST_CASE("descending by size keeps ties in A-to-Z order")
+{
+    std::vector<FileEntry> v{ folder(L"b"), folder(L"a"), file(L"y", 5), file(L"x", 5), file(L"big", 50) };
+    sort_entries(v, SortOrder{ SortKey::Size, false, true });
+    CHECK(names(v) == std::vector<std::wstring>{ L"a", L"b", L"big", L"x", L"y" });
+}
+
 TEST_CASE("sort by modified")
 {
     std::vector<FileEntry> v{ file(L"new", 0, 300), file(L"old", 0, 100), file(L"mid", 0, 200) };

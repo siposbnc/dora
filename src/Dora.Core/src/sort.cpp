@@ -91,13 +91,14 @@ namespace dora::core
             int c = 0;
             switch (order.key)
             {
-            case SortKey::Name: break;
+            case SortKey::Name: return compare_keys(name_keys[l], name_keys[r]) * direction < 0;
             case SortKey::Modified: c = three_way(a.last_write, b.last_write); break;
             case SortKey::Size: c = three_way(a.size, b.size); break;
             case SortKey::Type: c = compare_keys(ext_keys[l], ext_keys[r]); break;
             }
-            if (c == 0) c = compare_keys(name_keys[l], name_keys[r]);
-            return c * direction < 0;
+            if (c != 0) return c * direction < 0;
+            // Ties on the chosen column are always listed A to Z, whatever the direction.
+            return compare_keys(name_keys[l], name_keys[r]) < 0;
         };
         std::stable_sort(index.begin(), index.end(), less);
 

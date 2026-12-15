@@ -1,0 +1,65 @@
+#pragma once
+
+#include "dora/core/file_entry.h"
+
+#include <memory>
+#include <vector>
+
+namespace dora::app
+{
+    using EntryList = std::vector<::dora::core::FileEntry>;
+    using EntrySnapshot = std::shared_ptr<const EntryList>;
+
+    // Read-only, virtualizing items source for the file list.
+    //
+    // The list control only asks for the rows it shows (GetAt), so a FileItem is created
+    // per visible row, not per entry: a 100k-item folder costs one native vector plus a
+    // few dozen WinRT objects. Contents are swapped as a whole (Reset); the enumeration
+    // and sorting happen off the UI thread and hand over an immutable snapshot.
+    struct FileListSource
+        : winrt::implements<FileListSource,
+                            winrt::Windows::Foundation::Collections::IObservableVector<winrt::Windows::Foundation::IInspectable>,
+                            winrt::Windows::Foundation::Collections::IVector<winrt::Windows::Foundation::IInspectable>,
+                            winrt::Windows::Foundation::Collections::IVectorView<winrt::Windows::Foundation::IInspectable>,
+                            winrt::Windows::Foundation::Collections::IIterable<winrt::Windows::Foundation::IInspectable>>
+    {
+        using IInspectable = winrt::Windows::Foundation::IInspectable;
+
+        FileListSource();
+
+        // UI thread only.
+        void Reset(EntrySnapshot entries);
+        EntrySnapshot Entries() const noexcept { return m_entries; }
+        ::dora::core::FileEntry const* EntryAt(std::uint32_t index) const noexcept;
+
+        // IVector / IVectorView
+        IInspectable GetAt(std::uint32_t index);
+        std::uint32_t Size() const noexcept;
+        bool IndexOf(IInspectable const& value, std::uint32_t& index) const;
+        std::uint32_t GetMany(std::uint32_t start, winrt::array_view<IInspectable> items);
+        winrt::Windows::Foundation::Collections::IVectorView<IInspectable> GetView();
+        void SetAt(std::uint32_t, IInspectable const&);
+        void InsertAt(std::uint32_t, IInspectable const&);
+        void RemoveAt(std::uint32_t);
+        void Append(IInspectable const&);
+        void RemoveAtEnd();
+        void Clear();
+        void ReplaceAll(winrt::array_view<IInspectable const>);
+
+        // IIterable
+        winrt::Windows::Foundation::Collections::IIterator<IInspectable> First();
+
+        // IObservableVector
+        winrt::event_token VectorChanged(
+            winrt::Windows::Foundation::Collections::VectorChangedEventHandler<IInspectable> const& handler);
+        void VectorChanged(winrt::event_token const& token) noexcept;
+
+    private:
+        EntrySnapshot m_entries;
+        std::vector<IInspectable> m_items;     // lazily created row objects, same indices as m_entries
+        std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
+        winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };
+        winrt::Microsoft::UI::Xaml::Media::Brush m_fileBrush{ nullptr };
+        winrt::event<winrt::Windows::Foundation::Collections::VectorChangedEventHandler<IInspectable>> m_changed;
+    };
+}

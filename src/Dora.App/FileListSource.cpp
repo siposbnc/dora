@@ -1,0 +1,150 @@
+#include "pch.h"
+#include "FileListSource.h"
+#include "FileItem.h"
+
+#include "dora/core/format.h"
+
+using namespace winrt;
+using namespace winrt::Windows::Foundation;
+using namespace winrt::Windows::Foundation::Collections;
+
+namespace dora::app
+{
+    namespace
+    {
+        struct ChangedArgs : implements<ChangedArgs, IVectorChangedEventArgs>
+        {
+            ChangedArgs(CollectionChange change, std::uint32_t index) : m_change(change), m_index(index) {}
+            CollectionChange CollectionChange() const noexcept { return m_change; }
+            std::uint32_t Index() const noexcept { return m_index; }
+
+        private:
+            Windows::Foundation::Collections::CollectionChange m_change;
+            std::uint32_t m_index;
+        };
+
+        struct Iterator : implements<Iterator, IIterator<IInspectable>>
+        {
+            explicit Iterator(com_ptr<FileListSource> owner) : m_owner(std::move(owner)) {}
+
+            IInspectable Current()
+            {
+                if (!HasCurrent()) throw hresult_out_of_bounds();
+                return m_owner->GetAt(m_index);
+            }
+            bool HasCurrent() const noexcept { return m_index < m_owner->Size(); }
+            bool MoveNext() noexcept
+            {
+                if (HasCurrent()) ++m_index;
+                return HasCurrent();
+            }
+            std::uint32_t GetMany(array_view<IInspectable> items)
+            {
+                const auto n = m_owner->GetMany(m_index, items);
+                m_index += n;
+                return n;
+            }
+
+        private:
+            com_ptr<FileListSource> m_owner;
+            std::uint32_t m_index = 0;
+        };
+
+        Microsoft::UI::Xaml::Media::Brush app_brush(wchar_t const* key)
+        {
+            auto resources = Microsoft::UI::Xaml::Application::Current().Resources();
+            return resources.Lookup(box_value(key)).as<Microsoft::UI::Xaml::Media::Brush>();
+        }
+    }
+
+    FileListSource::FileListSource()
+        : m_entries(std::make_shared<const EntryList>()),
+          m_folderBrush(app_brush(L"DoraFolderBrush")),
+          m_fileBrush(app_brush(L"DoraMutedBrush"))
+    {
+    }
+
+    void FileListSource::Reset(EntrySnapshot entries)
+    {
+        m_entries = entries ? std::move(entries) : std::make_shared<const EntryList>();
+        m_items.clear();
+        m_items.resize(m_entries->size());
+        m_now = ::dora::core::now_ticks();
+        m_changed(*this, make<ChangedArgs>(CollectionChange::Reset, 0u));
+    }
+
+    ::dora::core::FileEntry const* FileListSource::EntryAt(std::uint32_t index) const noexcept
+    {
+        return index < m_entries->size() ? &(*m_entries)[index] : nullptr;
+    }
+
+    IInspectable FileListSource::GetAt(std::uint32_t index)
+    {
+        if (index >= m_entries->size()) throw hresult_out_of_bounds();
+        auto& slot = m_items[index];
+        if (!slot)
+        {
+            const auto& entry = (*m_entries)[index];
+            slot = make<winrt::Dora::implementation::FileItem>(entry, m_now,
+                                                               entry.is_directory() ? m_folderBrush : m_fileBrush);
+        }
+        return slot;
+    }
+
+    std::uint32_t FileListSource::Size() const noexcept
+    {
+        return static_cast<std::uint32_t>(m_entries->size());
+    }
+
+    bool FileListSource::IndexOf(IInspectable const& value, std::uint32_t& index) const
+    {
+        // Only rows that were created can be asked about, so searching the cache is enough.
+        for (std::uint32_t i = 0; i < m_items.size(); ++i)
+        {
+            if (m_items[i] && m_items[i] == value)
+            {
+                index = i;
+                return true;
+            }
+        }
+        index = 0;
+        return false;
+    }
+
+    std::uint32_t FileListSource::GetMany(std::uint32_t start, array_view<IInspectable> items)
+    {
+        const auto size = Size();
+        if (start >= size) return 0;
+        const auto n = std::min<std::uint32_t>(items.size(), size - start);
+        for (std::uint32_t i = 0; i < n; ++i) items[i] = GetAt(start + i);
+        return n;
+    }
+
+    IVectorView<IInspectable> FileListSource::GetView()
+    {
+        return *this;
+    }
+
+    void FileListSource::SetAt(std::uint32_t, IInspectable const&) { throw hresult_illegal_method_call(); }
+    void FileListSource::InsertAt(std::uint32_t, IInspectable const&) { throw hresult_illegal_method_call(); }
+    void FileListSource::RemoveAt(std::uint32_t) { throw hresult_illegal_method_call(); }
+    void FileListSource::Append(IInspectable const&) { throw hresult_illegal_method_call(); }
+    void FileListSource::RemoveAtEnd() { throw hresult_illegal_method_call(); }
+    void FileListSource::Clear() { throw hresult_illegal_method_call(); }
+    void FileListSource::ReplaceAll(array_view<IInspectable const>) { throw hresult_illegal_method_call(); }
+
+    IIterator<IInspectable> FileListSource::First()
+    {
+        return make<Iterator>(get_strong());
+    }
+
+    event_token FileListSource::VectorChanged(VectorChangedEventHandler<IInspectable> const& handler)
+    {
+        return m_changed.add(handler);
+    }
+
+    void FileListSource::VectorChanged(event_token const& token) noexcept
+    {
+        m_changed.remove(token);
+    }
+}

@@ -11,7 +11,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 ## 0. Prototype gate (before any feature work)
 
-- [M] Throwaway prototype: list a 100k-item folder in a virtualized WinUI 3 view with
+- [M] ✅ **Passed 2026-12-15** (see perf-notes.md). Prototype: list a 100k-item folder in a virtualized WinUI 3 view with
   icons, sort by any column, scroll smoothly. If it can't, switch the file list to a
   custom Direct2D control (see decisions D1) before building the rest.
 

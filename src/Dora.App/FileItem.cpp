@@ -1,0 +1,55 @@
+#include "pch.h"
+#include "FileItem.h"
+#if __has_include("FileItem.g.cpp")
+#include "FileItem.g.cpp"
+#endif
+
+#include "dora/core/format.h"
+#include "dora/core/sort.h"
+
+#include <algorithm>
+#include <array>
+#include <cwctype>
+
+namespace winrt::Dora::implementation
+{
+    namespace
+    {
+        bool ext_in(std::wstring_view ext, std::initializer_list<std::wstring_view> list) noexcept
+        {
+            return std::any_of(list.begin(), list.end(), [&](std::wstring_view candidate) {
+                return ::CompareStringOrdinal(ext.data(), static_cast<int>(ext.size()), candidate.data(),
+                                              static_cast<int>(candidate.size()), TRUE) == CSTR_EQUAL;
+            });
+        }
+    }
+
+    wchar_t const* FileItem::GlyphFor(::dora::core::FileEntry const& entry) noexcept
+    {
+        if (entry.is_directory()) return L""; // Folder
+        const auto ext = ::dora::core::extension_of(entry.name);
+        if (ext_in(ext, { L".png", L".jpg", L".jpeg", L".gif", L".bmp", L".webp", L".heic", L".tif", L".tiff", L".svg" }))
+            return L""; // Photo
+        if (ext_in(ext, { L".mp4", L".mkv", L".mov", L".avi", L".wmv", L".webm" })) return L""; // Video
+        if (ext_in(ext, { L".mp3", L".flac", L".wav", L".m4a", L".ogg", L".aac" })) return L""; // Audio
+        if (ext_in(ext, { L".zip", L".7z", L".rar", L".tar", L".gz", L".msix", L".cab" })) return L""; // Package
+        if (ext_in(ext, { L".cpp", L".h", L".hpp", L".c", L".cs", L".js", L".ts", L".json", L".xml", L".xaml",
+                          L".py", L".rs", L".go", L".sln", L".vcxproj", L".ps1", L".idl", L".toml", L".yml", L".yaml" }))
+            return L""; // Code
+        if (ext_in(ext, { L".exe", L".msi", L".bat", L".cmd" })) return L""; // CommandPrompt
+        return L""; // Document
+    }
+
+    FileItem::FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
+                       Microsoft::UI::Xaml::Media::Brush const& icon_brush)
+        : m_iconBrush(icon_brush)
+    {
+        const std::wstring_view name{ entry.name };
+        const auto ext = entry.is_directory() ? std::wstring_view{} : ::dora::core::extension_of(name);
+        m_stem = hstring{ name.substr(0, name.size() - ext.size()) };
+        m_extension = hstring{ ext };
+        m_modified = hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
+        m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
+        m_glyph = GlyphFor(entry);
+    }
+}

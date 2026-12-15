@@ -16,3 +16,10 @@ Personal project. Native C++20 · C++/WinRT · WinUI 3 · MSIX.
 
 Requirements: Windows 11, Visual Studio Build Tools 2022 with the C++ desktop and
 Windows App SDK C++ build tools, Windows SDK 10.0.26100. IDE: JetBrains Rider (or any).
+
+```powershell
+./build.ps1 -Configuration Release -Test -Deploy
+dora D:\some\folder
+```
+
+Details: [docs/building.md](docs/building.md). Measurements so far: [docs/perf-notes.md](docs/perf-notes.md).

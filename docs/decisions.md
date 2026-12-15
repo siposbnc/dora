@@ -64,7 +64,8 @@ Answer to "which handles auto-update and context-menu integration better": **MSI
 - Solution format `.sln`/`.vcxproj` (WinUI 3 C++ is MSBuild-only; Rider opens it natively).
   Projects are hand-written (no VS templates). Target x64; ARM64 only if ever needed.
 - Not available without the VS IDE: XAML Hot Reload, Live Visual Tree. Accepted.
-- Dependencies via **vcpkg manifest mode**: WIL, GoogleTest (core tests), fmt if needed.
+- NuGet (packages.config): Windows App SDK 2.7 components, C++/WinRT 2.0, WIL. Tests use vendored
+  doctest (single header) instead of vcpkg + GoogleTest: no extra toolchain, builds offline.
 - Git; CI later (GitHub Actions `windows-latest`) — not required for personal use.
 - Diagnostics: TraceLogging ETW provider from day one (feeds the benchmarks in
   [benchmarks.md](benchmarks.md)), local crash minidumps.

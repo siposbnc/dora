@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="Dora.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Dora">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Dora palette (dark). See the design canvas linked in README. -->
+            <SolidColorBrush x:Key="DoraWindowBrush" Color="#141416" />
+            <SolidColorBrush x:Key="DoraSurfaceBrush" Color="#1B1B1F" />
+            <SolidColorBrush x:Key="DoraRaisedBrush" Color="#232328" />
+            <SolidColorBrush x:Key="DoraHoverBrush" Color="#222227" />
+            <SolidColorBrush x:Key="DoraActiveBrush" Color="#1F1F23" />
+            <SolidColorBrush x:Key="DoraTextBrush" Color="#ECECEE" />
+            <SolidColorBrush x:Key="DoraMutedBrush" Color="#9C9CA6" />
+            <SolidColorBrush x:Key="DoraFaintBrush" Color="#8A8A94" />
+            <SolidColorBrush x:Key="DoraDividerBrush" Color="#4A4A52" />
+            <SolidColorBrush x:Key="DoraAccentBrush" Color="#9D8CFF" />
+            <SolidColorBrush x:Key="DoraFolderBrush" Color="#B8ADFF" />
+            <SolidColorBrush x:Key="DoraSelectionBrush" Color="#322F47" />
+            <SolidColorBrush x:Key="DoraSelectionHoverBrush" Color="#38354F" />
+            <FontFamily x:Key="DoraFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+
+            <!-- Flat, quiet button used in the sidebar and headers. -->
+            <Style x:Key="DoraQuietButton" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Foreground" Value="{StaticResource DoraMutedBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="Height" Value="32" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
