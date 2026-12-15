@@ -35,6 +35,11 @@ namespace winrt::Dora::implementation
         std::wstring timing;
 
         Microsoft::UI::Xaml::Controls::TabViewItem item{ nullptr };
+        Microsoft::UI::Xaml::Controls::TextBlock header_text{ nullptr };
+        Microsoft::UI::Xaml::Controls::ProgressRing header_ring{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer busy_timer{ nullptr }; // shows the spinner if loading is slow
+        bool busy = false;
+        bool stale = false;  // list still shows the previous folder while the new one loads (dimmed)
     };
 
     struct ClosedTab
@@ -103,6 +108,8 @@ namespace winrt::Dora::implementation
         TabPtr TabFor(IInspectable const& item) const;
         TabPtr TabById(std::uint64_t id) const;
         void UpdateTabHeader(TabState const& tab);
+        void SetBusy(TabState& tab, bool busy);
+        void HookCloseButtonHover(Microsoft::UI::Xaml::Controls::TabViewItem const& item);
         Microsoft::UI::Xaml::Controls::MenuFlyout MakeTabMenu(std::uint64_t id);
         void RestoreSession(std::wstring const& extra_path);
         void SaveSession();

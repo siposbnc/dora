@@ -8,6 +8,7 @@
 #include "dora/core/format.h"
 
 #include <algorithm>
+#include <share.h>
 #include <cstdarg>
 #include <cwchar>
 
@@ -104,7 +105,12 @@ namespace winrt::Dora::implementation
             case ERROR_PATH_NOT_FOUND:
             case ERROR_FILE_NOT_FOUND: return L"This folder doesn't exist any more.";
             case ERROR_BAD_NETPATH:
+            case ERROR_BAD_NET_NAME:
+            case ERROR_NETNAME_DELETED:
+            case ERROR_SEM_TIMEOUT:
+            case ERROR_HOST_UNREACHABLE:
             case ERROR_NETWORK_UNREACHABLE: return L"The network location isn't answering.";
+            case ERROR_DIRECTORY: return L"That's a file, not a folder.";
             default: break;
             }
             wchar_t* buffer = nullptr;
@@ -141,7 +147,8 @@ namespace winrt::Dora::implementation
         try
         {
             const std::wstring folder{ Windows::Storage::ApplicationData::Current().LocalFolder().Path() };
-            _wfopen_s(&m_log, (folder + L"\\perf.log").c_str(), L"a, ccs=UTF-8");
+            // Shared, so tools can read the log while Dora runs.
+            m_log = _wfsopen((folder + L"\\perf.log").c_str(), L"a, ccs=UTF-8", _SH_DENYNO);
             m_sessionFile = folder + L"\\session.txt";
         }
         catch (...)
@@ -371,6 +378,29 @@ namespace winrt::Dora::implementation
                             }
                         })),
                         true);
+        // Header: a small spinner (only while a slow load is running) and the folder name, which is
+        // shown right away, before anything has loaded.
+        StackPanel header;
+        header.Orientation(Orientation::Horizontal);
+        header.Spacing(8);
+        ProgressRing ring;
+        ring.Width(12);
+        ring.Height(12);
+        ring.MinWidth(12);
+        ring.MinHeight(12);
+        ring.IsActive(false);
+        ring.Visibility(Visibility::Collapsed);
+        ring.Foreground(app_resource<Media::Brush>(L"DoraAccentBrush"));
+        ring.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock text;
+        text.VerticalAlignment(VerticalAlignment::Center);
+        header.Children().Append(ring);
+        header.Children().Append(text);
+        item.Header(header);
+        tab->header_text = text;
+        tab->header_ring = ring;
+        HookCloseButtonHover(item);
+
         tab->item = item;
         m_tabs.push_back(tab);
         UpdateTabHeader(*tab);
@@ -401,13 +431,21 @@ namespace winrt::Dora::implementation
         m_closed.push_front({ index, tab->path, tab->back, tab->forward, tab->sort });
         if (m_closed.size() > max_closed_tabs) m_closed.pop_back();
         const bool was_active = tab == m_active;
+        if (tab->busy_timer) tab->busy_timer.Stop();
         m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), tab), m_tabs.end());
         if (found) items.RemoveAt(index);
 
         if (was_active && items.Size() > 0)
         {
-            m_active = nullptr;
-            SelectTabAt(static_cast<std::int32_t>(std::min(index, items.Size() - 1)));
+            // Removing the selected item may or may not make TabView select a neighbour (and raise
+            // SelectionChanged). Either way, make sure the tab that ends up selected is the active one.
+            auto next = TabFor(Tabs().SelectedItem());
+            if (!next)
+            {
+                SelectTabAt(static_cast<std::int32_t>(std::min(index, items.Size() - 1)));
+                next = TabFor(Tabs().SelectedItem());
+            }
+            if (next && next != m_active) ActivateTab(next);
         }
         SaveSession();
     }
@@ -486,8 +524,45 @@ namespace winrt::Dora::implementation
 
     void MainWindow::UpdateTabHeader(TabState const& tab)
     {
-        tab.item.Header(box_value(leaf_name(tab.path)));
+        tab.header_text.Text(leaf_name(tab.path));
         ToolTipService::SetToolTip(tab.item, box_value(tab.path));
+    }
+
+    void MainWindow::SetBusy(TabState& tab, bool busy)
+    {
+        tab.busy = busy;
+        tab.header_ring.IsActive(busy);
+        tab.header_ring.Visibility(busy ? Visibility::Visible : Visibility::Collapsed);
+        if (m_active.get() == &tab)
+        {
+            const bool nothing_yet = !tab.entries || tab.entries->empty();
+            LoadingPanel().Visibility(busy && nothing_yet ? Visibility::Visible : Visibility::Collapsed);
+        }
+    }
+
+    void MainWindow::HookCloseButtonHover(TabViewItem const& item)
+    {
+        // The close button stays in the layout (so tab widths never jump) but is only visible
+        // while the pointer is over the tab. Keyboard users close with Ctrl+W.
+        auto set_visible = [](TabViewItem const& tab_item, bool visible) {
+            std::vector<DependencyObject> stack{ tab_item };
+            while (!stack.empty())
+            {
+                auto node = stack.back();
+                stack.pop_back();
+                if (auto element = node.try_as<FrameworkElement>(); element && element.Name() == L"CloseButton")
+                {
+                    element.Opacity(visible ? 1.0 : 0.0);
+                    return;
+                }
+                const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
+                for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
+            }
+        };
+        item.Loaded([set_visible](IInspectable const& sender, auto&&) { set_visible(sender.as<TabViewItem>(), false); });
+        item.PointerEntered([set_visible](IInspectable const& sender, auto&&) { set_visible(sender.as<TabViewItem>(), true); });
+        item.PointerExited([set_visible](IInspectable const& sender, auto&&) { set_visible(sender.as<TabViewItem>(), false); });
+        item.PointerCanceled([set_visible](IInspectable const& sender, auto&&) { set_visible(sender.as<TabViewItem>(), false); });
     }
 
     MenuFlyout MainWindow::MakeTabMenu(std::uint64_t id)
@@ -558,6 +633,10 @@ namespace winrt::Dora::implementation
         tab.path = std::move(path);
         tab.select_after_load = std::move(select_name);
         tab.first_visible = 0;
+        // Until the new folder arrives, the old rows stay visible but dimmed, so a fast folder
+        // swaps in without a blank flash. If it takes longer, the busy timer clears them.
+        tab.stale = true;
+        FileList().Opacity(0.4);
         UpdateTabHeader(tab);
         UpdateHeader();
         StartLoad(m_active);
@@ -574,7 +653,35 @@ namespace winrt::Dora::implementation
         tab->load_start = clock::now();
         tab->timing = L"Loading…";
         if (tab == m_active) TimingText().Text(tab->timing);
-        LoadAsync(tab, ++tab->generation);
+        const auto generation = ++tab->generation;
+
+        // Spinner only when loading is noticeably slow; fast folders would just flicker.
+        SetBusy(*tab, false);
+        if (tab->busy_timer) tab->busy_timer.Stop();
+        tab->busy_timer = m_dispatcher.CreateTimer(); // fresh timer per load: no stacked Tick handlers
+        tab->busy_timer.IsRepeating(false);
+        tab->busy_timer.Interval(std::chrono::milliseconds(150));
+        tab->busy_timer.Tick([weak = get_weak(), weak_tab = std::weak_ptr<TabState>(tab), generation](auto&&, auto&&) {
+            auto self = weak.get();
+            auto t = weak_tab.lock();
+            if (!self || !t || t->generation != generation || t->loaded) return;
+            if (t->stale && !t->first_shown)
+            {
+                // Slow folder: stop showing the previous folder's rows as if they were current.
+                t->entries = std::make_shared<const app::EntryList>();
+                t->stale = false;
+                if (t == self->m_active)
+                {
+                    self->m_source->Reset(t->entries);
+                    self->FileList().Opacity(1.0);
+                    self->UpdateCounts();
+                }
+            }
+            self->SetBusy(*t, true);
+        });
+        tab->busy_timer.Start();
+
+        LoadAsync(tab, generation);
     }
 
     fire_and_forget MainWindow::LoadAsync(TabPtr tab, std::uint64_t generation)
@@ -661,7 +768,15 @@ namespace winrt::Dora::implementation
     void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete)
     {
         tab->entries = std::move(snapshot);
-        if (complete) tab->loaded = true;
+        tab->stale = false;
+        if (tab == m_active) FileList().Opacity(1.0);
+        if (complete)
+        {
+            tab->loaded = true;
+            if (tab->busy_timer) tab->busy_timer.Stop();
+        }
+        // Spinner off when done; the big "Loading…" goes away as soon as anything is on screen.
+        SetBusy(*tab, tab->busy && !complete);
         if (!tab->first_shown)
         {
             tab->first_shown = true;
@@ -689,6 +804,8 @@ namespace winrt::Dora::implementation
         UpdateSortArrows();
         UpdateCounts();
         TimingText().Text(tab.timing);
+        FileList().Opacity(tab.stale ? 0.4 : 1.0);
+        SetBusy(tab, tab.busy); // refresh the "Loading…" panel for this tab
         if (tab.error != 0) ShowMessage(error_text(tab.error));
         else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
 
@@ -1066,16 +1183,15 @@ namespace winrt::Dora::implementation
         wchar_t expanded[32768];
         if (::ExpandEnvironmentStringsW(typed.c_str(), expanded, static_cast<DWORD>(std::size(expanded)))) typed = expanded;
 
-        const DWORD attributes = ::GetFileAttributesW(core::to_extended_length_path(typed).c_str());
-        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
-        {
-            Navigate(typed);
-            FileList().Focus(FocusState::Programmatic);
-        }
-        else
+        if (typed.empty())
         {
             ::MessageBeep(MB_ICONWARNING);
+            return;
         }
+        // No existence check here: on an unreachable network path it would block the UI thread
+        // for many seconds. The background load reports "doesn't exist" / "isn't answering".
+        Navigate(typed);
+        FileList().Focus(FocusState::Programmatic);
     }
 
     void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&) { HidePathBox(); }

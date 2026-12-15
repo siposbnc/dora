@@ -224,6 +224,13 @@
                     </ListView.ItemTemplate>
                 </ListView>
 
+                <!-- Shown when a folder takes a while and nothing has arrived yet -->
+                <StackPanel x:Name="LoadingPanel" Grid.Row="2" Visibility="Collapsed" Spacing="12"
+                            HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <ProgressRing IsActive="True" Width="28" Height="28" Foreground="{StaticResource DoraAccentBrush}" />
+                    <TextBlock Text="Loading…" Foreground="{StaticResource DoraMutedBrush}" HorizontalAlignment="Center" />
+                </StackPanel>
+
                 <!-- Empty / error message -->
                 <TextBlock x:Name="ListMessage" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center"
                            VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
