@@ -37,3 +37,6 @@ vcpkg_installed/
 # Crash dumps / traces
 *.dmp
 *.etl
+
+# Local tools
+.tools/
