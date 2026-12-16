@@ -1,12 +1,11 @@
-## Navigation
-
-- Autocomplete suggestions during URL typing.  Search should not look only for "starts with" matches. Typing "d files" should find and recommend both D:\Program Files and D:\Program Files(x86). Narrowing further the search "d files cabal" should find "D:\Program Files (x86)\CABAL Online (EU)"
-- Smart URL navigation with "fragments". Typing "d de dor" should instantly find and navigate into D:\Dev\Dora.
-
-
 ## To be reviewed
 
 ### Navigation
+- Autocomplete suggestions during URL typing, matching anywhere ("d files" -> both Program Files folders; "d files cabal" -> CABAL Online (EU)).
+  - Done: the address box (Ctrl+L / click the path) suggests folders as you type. Each word is one folder level deeper and matches anywhere in a name (start of name ranks first, then start of a word, then anywhere). A one-letter first word is a drive; without one, the search starts in the current folder and the local drives. Several words can narrow one name ("d program files"). Typed paths ("D:\Pro") complete the last part, also matching anywhere. Verified with your exact examples.
+- Smart URL navigation with "fragments": "d de dor" + Enter goes to D:\Dev\Dora.
+  - Done: Enter on words (not a path) jumps to the best match. Arrow keys + Enter pick another suggestion.
+  - Review: ranking prefers start-of-name matches and shorter names; tell me if it picks the wrong folder somewhere.
 - Enter should work as 'Open' on all items. Left/Right arrow should move a folder up or move inside the selected folder respectively.
   - Done: Enter opens the whole selection (files in their apps; one folder opens here, several folders open as new tabs). Left = up (the folder you came from gets selected), Right = into the selected folder. Also works in an empty folder now (it used to ignore keys there).
 - Alt+Enter should work as 'Open with' on non-folder items.

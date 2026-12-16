@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <deque>
 
 namespace winrt::Dora::implementation
@@ -79,6 +80,8 @@ namespace winrt::Dora::implementation
         void OnListDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPathTextChanged(Microsoft::UI::Xaml::Controls::AutoSuggestBox const&, Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
+        void OnPathQuerySubmitted(Microsoft::UI::Xaml::Controls::AutoSuggestBox const&, Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
         void OnPathAreaTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
         void OnPathAreaPointerEntered(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
         void OnPathAreaPointerExited(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
@@ -211,12 +214,23 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        fire_and_forget SuggestPathsAsync(std::wstring text, bool navigate_to_best);
         void ShowPathBox();
         void HidePathBox();
         void Log(wchar_t const* format, ...);
 
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         HWND m_hwnd = nullptr;
+
+        // Address box suggestions
+        struct FolderCache
+        {
+            std::mutex mutex;
+            std::map<std::wstring, std::vector<std::wstring>> folders;
+        };
+        std::shared_ptr<FolderCache> m_folderCache = std::make_shared<FolderCache>();
+        std::stop_source m_suggestStop;
+        std::uint64_t m_suggestGeneration = 0;
 
         // Drag selection state. Positions are in list-content coordinates (scroll offset included),
         // so the rectangle stays anchored while the list auto-scrolls.

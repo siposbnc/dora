@@ -141,9 +141,12 @@
                           PointerEntered="OnPathAreaPointerEntered" PointerExited="OnPathAreaPointerExited"
                           ToolTipService.ToolTip="Click to type a path (Ctrl+L)">
                         <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
-                        <TextBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
-                                 KeyDown="OnPathBoxKeyDown" LostFocus="OnPathBoxLostFocus"
-                                 PlaceholderText="Type a path, then Enter" />
+                        <!-- A path, or words like "d dev dora" (each word one folder deeper). -->
+                        <AutoSuggestBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
+                                        PreviewKeyDown="OnPathBoxKeyDown" LostFocus="OnPathBoxLostFocus"
+                                        TextChanged="OnPathTextChanged" QuerySubmitted="OnPathQuerySubmitted"
+                                        UpdateTextOnSelect="True" MaxSuggestionListHeight="360"
+                                        PlaceholderText="A path, or words: d dev dora" />
                     </Grid>
                 </Grid>
 

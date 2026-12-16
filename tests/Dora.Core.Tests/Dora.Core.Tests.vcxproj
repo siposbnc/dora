@@ -45,6 +45,7 @@
     <ClCompile Include="bench_tests.cpp" />
     <ClCompile Include="enumerate_tests.cpp" />
     <ClCompile Include="format_tests.cpp" />
+    <ClCompile Include="path_search_tests.cpp" />
     <ClCompile Include="session_tests.cpp" />
     <ClCompile Include="sort_tests.cpp" />
     <ClCompile Include="watcher_tests.cpp" />

@@ -8,6 +8,7 @@
 #include "ShellOps.h"
 #include "dora/core/enumerate.h"
 #include "dora/core/format.h"
+#include "dora/core/path_search.h"
 
 #include <algorithm>
 #include <functional>
@@ -1297,8 +1298,27 @@ namespace winrt::Dora::implementation
         PathArea().Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
         PathBox().Visibility(Visibility::Visible);
         PathBox().Text(m_active->path);
-        PathBox().SelectAll();
+        PathBox().ItemsSource(nullptr);
+        m_folderCache = std::make_shared<FolderCache>();
         PathBox().Focus(FocusState::Programmatic);
+        // Select the whole path so typing replaces it (the TextBox lives inside the AutoSuggestBox).
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            auto self = weak.get();
+            if (!self) return;
+            std::vector<DependencyObject> stack{ self->PathBox() };
+            while (!stack.empty())
+            {
+                auto node = stack.back();
+                stack.pop_back();
+                if (auto box = node.try_as<TextBox>())
+                {
+                    box.SelectAll();
+                    return;
+                }
+                const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
+                for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
+            }
+        });
     }
 
     void MainWindow::HidePathBox()
@@ -1481,37 +1501,148 @@ namespace winrt::Dora::implementation
         ShowDoraMenu(screen, anchor.TransformToVisual(FileList()).TransformPoint({ 48, 24 }));
     }
 
+    // ---- address box: paths, fragments ("d de dor") and suggestions ----------------------------
+
+    namespace
+    {
+        std::wstring clean_typed(std::wstring typed)
+        {
+            // Trim whitespace and surrounding quotes, as pasted from "Copy as path"; expand %VARS%.
+            while (!typed.empty() && (typed.back() == L' ' || typed.back() == L'"')) typed.pop_back();
+            while (!typed.empty() && (typed.front() == L' ' || typed.front() == L'"')) typed.erase(0, 1);
+            wchar_t expanded[32768];
+            if (::ExpandEnvironmentStringsW(typed.c_str(), expanded, static_cast<DWORD>(std::size(expanded)))) typed = expanded;
+            return typed;
+        }
+    }
+
     void MainWindow::OnPathBoxKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
     {
-        if (args.Key() == Windows::System::VirtualKey::Escape)
+        // Esc closes the suggestions first, then the box.
+        if (args.Key() == Windows::System::VirtualKey::Escape && !PathBox().IsSuggestionListOpen())
         {
             HidePathBox();
             FocusList();
             args.Handled(true);
+        }
+    }
+
+    void MainWindow::OnPathTextChanged(AutoSuggestBox const& sender, AutoSuggestBoxTextChangedEventArgs const& args)
+    {
+        if (args.Reason() != AutoSuggestionBoxTextChangeReason::UserInput) return;
+        SuggestPathsAsync(std::wstring{ sender.Text() }, false);
+    }
+
+    void MainWindow::OnPathQuerySubmitted(AutoSuggestBox const&, AutoSuggestBoxQuerySubmittedEventArgs const& args)
+    {
+        if (auto chosen = args.ChosenSuggestion())
+        {
+            Navigate(std::wstring{ unbox_value<hstring>(chosen) });
+            FocusList();
             return;
         }
-        if (args.Key() != Windows::System::VirtualKey::Enter) return;
-        args.Handled(true);
-
-        std::wstring typed{ PathBox().Text() };
-        // Trim whitespace and surrounding quotes, as pasted from "Copy as path".
-        while (!typed.empty() && (typed.back() == L' ' || typed.back() == L'"')) typed.pop_back();
-        while (!typed.empty() && (typed.front() == L' ' || typed.front() == L'"')) typed.erase(0, 1);
-        wchar_t expanded[32768];
-        if (::ExpandEnvironmentStringsW(typed.c_str(), expanded, static_cast<DWORD>(std::size(expanded)))) typed = expanded;
-
+        const auto typed = clean_typed(std::wstring{ args.QueryText() });
         if (typed.empty())
         {
             ::MessageBeep(MB_ICONWARNING);
             return;
         }
-        // No existence check here: on an unreachable network path it would block the UI thread
-        // for many seconds. The background load reports "doesn't exist" / "isn't answering".
-        Navigate(typed);
-        FocusList();
+        if (core::looks_like_path(typed))
+        {
+            // No existence check here: on an unreachable network path it would block the UI thread
+            // for many seconds. The background load reports "doesn't exist" / "isn't answering".
+            Navigate(typed);
+            FocusList();
+            return;
+        }
+        // Fragments ("d de dor"): go straight to the best match.
+        SuggestPathsAsync(typed, true);
     }
 
-    void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&) { HidePathBox(); }
+    fire_and_forget MainWindow::SuggestPathsAsync(std::wstring text, bool navigate_to_best)
+    {
+        auto weak = get_weak();
+        const auto generation = ++m_suggestGeneration;
+        m_suggestStop.request_stop();
+        m_suggestStop = std::stop_source{};
+        const auto stop = m_suggestStop.get_token();
+        auto cache = m_folderCache;
+        const std::wstring current = m_active ? m_active->path : std::wstring{};
+        text = clean_typed(std::move(text));
+
+        // Typing fast: only search once the person pauses briefly.
+        if (!navigate_to_best) co_await winrt::resume_after(std::chrono::milliseconds(90));
+        co_await resume_background();
+        if (stop.stop_requested()) co_return;
+
+        // Start points for words without a drive letter: this folder, then the local drives.
+        std::vector<std::wstring> starts;
+        if (!current.empty()) starts.push_back(current);
+        wchar_t drives[512]{};
+        if (::GetLogicalDriveStringsW(static_cast<DWORD>(std::size(drives)), drives))
+        {
+            for (wchar_t const* root = drives; *root; root += std::wcslen(root) + 1)
+            {
+                if (::GetDriveTypeW(root) == DRIVE_FIXED) starts.emplace_back(root);
+            }
+        }
+
+        // Folder listings are cached while the box is open (typing re-asks for the same folders).
+        auto list_folders = [cache, &stop](std::wstring const& folder) {
+            {
+                std::lock_guard lock(cache->mutex);
+                if (auto it = cache->folders.find(folder); it != cache->folders.end()) return it->second;
+            }
+            // Runs in the background and stops when the person types on, so a slow (network)
+            // folder only delays its own suggestions.
+            std::vector<std::wstring> names;
+            core::enumerate_directory(folder, {}, stop, [&](std::span<const core::FileEntry> batch) {
+                for (auto const& e : batch)
+                {
+                    if (e.is_directory() && names.size() < 5000) names.push_back(e.name);
+                }
+            });
+            std::lock_guard lock(cache->mutex);
+            cache->folders[folder] = names;
+            return names;
+        };
+
+        auto results = core::suggest_paths(text, starts, list_folders, stop, 10);
+
+        co_await wil::resume_foreground(m_dispatcher);
+        auto self = weak.get();
+        if (!self || self->m_suggestGeneration != generation) co_return;
+
+        if (navigate_to_best)
+        {
+            if (results.empty()) ::MessageBeep(MB_ICONWARNING);
+            else
+            {
+                self->Navigate(results.front().path);
+                self->FocusList();
+            }
+            co_return;
+        }
+        auto items = winrt::single_threaded_observable_vector<IInspectable>();
+        for (auto const& r : results) items.Append(box_value(r.path));
+        self->PathBox().ItemsSource(items);
+        self->PathBox().IsSuggestionListOpen(!results.empty());
+    }
+
+    void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        // Clicking a suggestion briefly moves focus into the suggestion list: check a moment later.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            auto self = weak.get();
+            if (!self || self->PathBox().Visibility() == Visibility::Collapsed) return;
+            auto focused = Input::FocusManager::GetFocusedElement(self->PathBox().XamlRoot()).try_as<DependencyObject>();
+            for (auto node = focused; node; node = Media::VisualTreeHelper::GetParent(node))
+            {
+                if (node == self->PathBox()) return;
+            }
+            if (!self->PathBox().IsSuggestionListOpen()) self->HidePathBox();
+        });
+    }
 
     void MainWindow::OnPathAreaTapped(IInspectable const&, TappedRoutedEventArgs const& args)
     {
