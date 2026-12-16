@@ -746,6 +746,8 @@ namespace winrt::Dora::implementation
         ring.VerticalAlignment(VerticalAlignment::Center);
         TextBlock text;
         text.VerticalAlignment(VerticalAlignment::Center);
+        text.MaxWidth(180); // long folder names end in "…" (full path in the tooltip)
+        text.TextTrimming(TextTrimming::CharacterEllipsis);
         header.Children().Append(ring);
         header.Children().Append(text);
         item.Header(header);

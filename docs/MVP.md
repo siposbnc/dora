@@ -88,6 +88,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 ## 7. Search
 
 - [M] ✅ Filter-as-you-type in the current folder (Ctrl+F or just start typing in a filter box)
+  — typing in the search box filters; typing in the list itself is type-ahead (next item), as in Explorer
 - [M] ✅ Type-ahead selection in the list (Explorer behaviour)
 - [M] ✅ Recursive name search under the current folder (wildcards, background, results stream in, cancellable)
 - [S] Content search via Windows Search where indexed
@@ -104,13 +105,18 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 - [M] ✅ Minimal settings page: start location, view toggles, theme
 - [L] Configurable Backspace behaviour (up / back)
-- [M] ✅ MSIX package, self-signed, auto-update via a local `.appinstaller`
+- [M] ◐ MSIX package, self-signed, auto-update via a local `.appinstaller` — built and signed
+  (`tools/package.ps1`, contents checked); **install + update not verified yet**: it needs the
+  certificate trusted machine-wide (admin), which is your call (steps in docs/building.md)
 
 ## Status (2026-12-16)
 
-All [M] items are built; see docs/review-notes.md for what to check by hand. Not verified by me:
-installing the MSIX on a clean machine (needs the certificate trusted, an admin step), and the
-"online-only" cloud icon (no online-only files on this PC).
+Every [M] item was checked in the running app, except where marked ◐. Long paths (a
+389-character folder: list, rename, copy/paste, live update) and junction loops (subfolder search
+finishes and does not follow links; opening a junction works, as in Explorer) were tested
+separately. Not verified: the MSIX install/update (see above), mouse-clicking the column toggles
+(the test harness could only use the keyboard there), and the online-only OneDrive icon (no such
+files on this PC). Details: docs/review-notes.md.
 
 ## Explicitly NOT in MVP
 

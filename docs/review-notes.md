@@ -1,8 +1,9 @@
 # Notes for review (2026-12-16)
 
 All items from `docs/feedback.md` are done and moved to its "To be reviewed" section. After that I
-finished the rest of the MVP list (`docs/MVP.md`, every [M] item is now ticked). This page says
-what changed and what to try. Each line is something you can do in under a minute.
+built the rest of the MVP list (`docs/MVP.md`). Everything there was tried in the running app,
+except the MSIX install (marked ◐, needs your admin step) and the two "Please check" points below.
+This page says what changed and what to try. Each line is something you can do in under a minute.
 
 Build and run as usual: `./build.ps1 -Configuration Release -Deploy`, then `dora`.
 Core tests: 40 pass (`./build.ps1 -Test`).
@@ -63,6 +64,13 @@ Speed is unchanged: 100k-file folder on screen in ~135 ms, first rows ~26 ms.
 - **Please check:** an online-only file. There were none on this PC. Online-only files are never
   opened for icons or thumbnails, so listing a folder never downloads anything.
 
+### Long paths and links
+- Folders deeper than 260 characters work: listing, rename, copy/paste, live updates (tested with a
+  389-character path in D:\Dev\dora-corpus\long). Long folder names are cut short with "…" in
+  tabs (full path in the tooltip).
+- A junction that loops back (D:\Dev\dora-corpus\loop\innerack points at its parent): a
+  subfolder search finishes and does not follow it; opening it just works, like Explorer.
+
 ### Network
 - A slow or unreachable share shows "Connecting to <host>…", then after at most 30 s "isn't
   answering. Press F5 to try again". The window keeps working meanwhile.
@@ -72,7 +80,8 @@ Speed is unchanged: 100k-file folder on screen in ~135 ms, first rows ~26 ms.
 
 ## Installable package (MSIX, auto-update)
 
-`./tools/package.ps1` builds `dist\Dora.msix` + `dist\Dora.appinstaller`, signed with a
+`./tools/package.ps1` builds `dist\Dora.msix` (now 0.1.2.0, containing Dora.App.exe and
+Dora.ShellHost.exe; contents and signature checked) + `dist\Dora.appinstaller`, signed with a
 self-signed "CN=Dora Dev" certificate. The steps are in docs/building.md. **Not done by me:** the
 first install. It needs one admin step, trusting `dist\Dora.cer`
 (`Import-Certificate ... -CertStoreLocation Cert:\LocalMachine\TrustedPeople`), and that is a
@@ -96,4 +105,5 @@ Remove the dev registration first: `Get-AppxPackage Dora.FileManager | Remove-Ap
 - The tab strip sometimes keeps its scroll arrows after many tabs are closed, until the window is
   resized. This is TabView's behaviour.
 - Thumbnails are cached for the session only (no disk cache yet).
-- The test folders I used are in D:\Dev\dora-corpus (menu-test, thumbs); delete them any time.
+- A very long current-folder name is clipped (no "…") where the path heading meets the search box.
+- The test folders I used are in D:\Dev\dora-corpus (menu-test, thumbs, long, loop); delete them any time.
