@@ -47,3 +47,22 @@ Pinned in `src/Dora.App/packages.config` and the version properties at the top o
 (keep both in sync). Windows App SDK 2.x is split into component packages; Dora references only
 Base, Foundation, InteractiveExperiences, WinUI and Runtime (not AI, ML, Widgets, Search).
 C++/WinRT stays on 2.0.250303.1 until 3.x has been evaluated.
+
+## Installable package (MSIX + auto-update)
+
+`./tools/package.ps1` builds a signed `dist\Dora.msix` and `dist\Dora.appinstaller` (next build
+number each run, written back to `Package.appxmanifest`). Signing uses a self-signed
+`CN=Dora Dev` certificate kept in your CurrentUser store; `dist\Dora.cer` is its public part.
+
+First install, once per machine:
+
+1. Trust the certificate (elevated PowerShell):
+   `Import-Certificate -FilePath D:\Dev\dora\dist\Dora.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`
+2. Remove the development registration, if any: `Get-AppxPackage Dora.FileManager | Remove-AppxPackage`
+3. Double-click `dist\Dora.appinstaller` (or `Add-AppxPackage -AppInstallerFile D:\Dev\dora\dist\Dora.appinstaller`).
+
+Updates: run `./tools/package.ps1` again. Windows checks the `.appinstaller` each time Dora starts
+and installs the newer version in the background (it is used from the next start).
+
+Diagnostics: crash dumps go to `%LOCALAPPDATA%\Packages\Dora.FileManager_*\LocalState\crashes`;
+`wpr -start tools\dora.wprp -filemode` / `wpr -stop dora.etl` records Dora's ETW events.

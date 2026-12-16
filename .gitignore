@@ -40,3 +40,4 @@ vcpkg_installed/
 
 # Local tools
 .tools/
+dist/
