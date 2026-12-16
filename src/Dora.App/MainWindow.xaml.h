@@ -161,6 +161,8 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Xaml::Controls::MenuFlyout BuildItemMenu(std::vector<::dora::core::FileEntry> const& picked);
         Microsoft::UI::Xaml::Controls::MenuFlyout BuildBackgroundMenu();
         void ShowClassicMenu(POINT screen, bool for_selection);
+        void ShowDoraMenu(POINT screen, Windows::Foundation::Point list_point);
+        void ShowDoraMenuAtSelection();
         void CopySelection(bool cut);
         void PasteHere();
         void DeleteSelection(bool permanent);
@@ -201,9 +203,14 @@ namespace winrt::Dora::implementation
                                                            std::int32_t first_index);
         fire_and_forget StartDragWhenReady(Microsoft::UI::Xaml::UIElement source, Microsoft::UI::Input::PointerPoint point);
         void OnDragStarting(Microsoft::UI::Xaml::DragStartingEventArgs const& args);
+        void StartItemDrag();
+        void ShowDropHighlight(std::int32_t row, bool whole_list, bool copy);
+        void HideDropHighlight();
+        void ApplyDragLook(Microsoft::UI::Xaml::DragEventArgs const& args, bool move);
         void GoBack();
         void GoForward();
         void GoUp();
+        void FocusList();
         void ShowPathBox();
         void HidePathBox();
         void Log(wchar_t const* format, ...);
@@ -232,7 +239,11 @@ namespace winrt::Dora::implementation
         std::vector<std::wstring> m_dragSources;
         Windows::Foundation::IAsyncAction m_dragPrep{ nullptr };            // files + image for the next drag
         std::vector<Windows::Storage::IStorageItem> m_dragItems;
-        Windows::Graphics::Imaging::SoftwareBitmap m_dragImage{ nullptr };
+        Windows::Graphics::Imaging::SoftwareBitmap m_dragImage{ nullptr };      // "move" look
+        Windows::Graphics::Imaging::SoftwareBitmap m_dragImageCopy{ nullptr };  // with a + badge
+        Microsoft::UI::Input::PointerPoint m_pressPoint{ nullptr };             // starts the drag at hold time
+        bool m_ownDrag = false;                                                 // a drag started in this window is running
+        POINT m_dragOrigin{};                                                   // where it started (screen)
         bool m_dragReady = false;
         int m_dragOverCount = 0;                                             // drag currently over our targets
         int m_dragKeys = 0;                                                  // Ctrl/Shift state seen last

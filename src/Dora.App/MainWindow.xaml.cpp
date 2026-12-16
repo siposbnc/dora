@@ -206,8 +206,24 @@ namespace winrt::Dora::implementation
         FileList().AddHandler(UIElement::PointerReleasedEvent(),
                               box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
         FileList().PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
+        // Preview (before the list): the list would otherwise turn Enter into "select only the
+        // focused row" before we open the selection.
+        FileList().PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
+        FocusSink().KeyDown([this](IInspectable const&, KeyRoutedEventArgs const& args) {
+            // Empty folder: only going up makes sense.
+            const auto key = args.Key();
+            const bool modifiers = ::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0;
+            if (!modifiers && (key == Windows::System::VirtualKey::Back || key == Windows::System::VirtualKey::Left))
+            {
+                GoUp();
+                args.Handled(true);
+            }
+        });
         FileList().GotFocus([this](auto&&, auto&&) { UpdateFocusVisual(); });
-        FileList().DragLeave([this](auto&&, auto&&) { DragHoverEnd(); });
+        FileList().DragLeave([this](auto&&, auto&&) {
+            DragHoverEnd();
+            HideDropHighlight();
+        });
         FileList().LostFocus([this](auto&&, auto&&) {
             m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
         });
@@ -949,7 +965,7 @@ namespace winrt::Dora::implementation
             tab->select_after_load.clear();
         }
         // Keyboard focus belongs in the list after a navigation (type-ahead, arrows, Enter).
-        if (complete && PathBox().Visibility() == Visibility::Collapsed) FileList().Focus(FocusState::Programmatic);
+        if (complete && PathBox().Visibility() == Visibility::Collapsed) FocusList();
     }
 
     void MainWindow::ShowActiveTab()
@@ -983,7 +999,7 @@ namespace winrt::Dora::implementation
         // Backspace and Enter work right after Ctrl+Tab / Ctrl+1..9 or a click on a tab.
         m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
             if (auto self = weak.get(); self && self->PathBox().Visibility() == Visibility::Collapsed)
-                self->FileList().Focus(FocusState::Programmatic);
+                self->FocusList();
         });
     }
 
@@ -1221,6 +1237,9 @@ namespace winrt::Dora::implementation
             Navigate(join(m_active->path, picked.front()->name));
             return;
         }
+        // Several items: files open in their apps, folders open in new tabs (this tab stays put).
+        const auto folder = m_active->path;
+        const auto sort = m_active->sort;
         for (auto const* e : picked)
         {
             if (e->is_directory()) continue;
@@ -1232,6 +1251,12 @@ namespace winrt::Dora::implementation
             info.nShow = SW_SHOWNORMAL;
             ::ShellExecuteExW(&info);
         }
+        std::vector<std::wstring> folders;
+        for (auto const* e : picked)
+        {
+            if (e->is_directory()) folders.push_back(join(folder, e->name));
+        }
+        for (auto const& path : folders) AddTab(path, sort, false);
     }
 
     void MainWindow::GoBack()
@@ -1308,6 +1333,7 @@ namespace winrt::Dora::implementation
         switch (args.Key())
         {
         case Windows::System::VirtualKey::Enter:
+            if (::GetKeyState(VK_MENU) < 0) break; // Alt+Enter is "Open with" (keyboard accelerator)
             OpenSelected();
             args.Handled(true);
             break;
@@ -1315,6 +1341,23 @@ namespace winrt::Dora::implementation
             GoUp();
             args.Handled(true);
             break;
+        case Windows::System::VirtualKey::Left:
+        case Windows::System::VirtualKey::Right:
+        {
+            // Plain arrows only: Alt/Ctrl/Shift+arrow keep their own meanings.
+            if (::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0) break;
+            if (args.Key() == Windows::System::VirtualKey::Left)
+            {
+                GoUp(); // to the parent, with the folder we came from selected
+            }
+            else
+            {
+                const auto picked = SelectedEntries();
+                if (picked.size() == 1 && picked.front().is_directory()) Navigate(join(m_active->path, picked.front().name));
+            }
+            args.Handled(true);
+            break;
+        }
         default: break;
         }
     }
@@ -1388,6 +1431,23 @@ namespace winrt::Dora::implementation
             return;
         }
 
+        Windows::Foundation::Point at{};
+        if (by_mouse)
+        {
+            args.TryGetPosition(FileList(), at);
+            // A few pixels off the pointer: right on the menu's edge, Windows shows a resize cursor.
+            at.X += 3;
+            at.Y += 3;
+            ShowDoraMenu(screen, at);
+        }
+        else
+        {
+            ShowDoraMenuAtSelection();
+        }
+    }
+
+    void MainWindow::ShowDoraMenu(POINT screen, Windows::Foundation::Point list_point)
+    {
         const auto picked = SelectedEntries();
         auto menu = picked.empty() ? BuildBackgroundMenu() : BuildItemMenu(picked);
         // Remember where the menu opened: "Classic context menu" reopens Windows' menu right there.
@@ -1400,24 +1460,25 @@ namespace winrt::Dora::implementation
         menu.Items().Append(classic);
 
         Primitives::FlyoutShowOptions options;
-        if (by_mouse)
-        {
-            Windows::Foundation::Point at{};
-            args.TryGetPosition(FileList(), at);
-            options.Position(at);
-        }
-        else
-        {
-            UIElement anchor = FileList();
-            for (auto const& range : FileList().SelectedRanges())
-            {
-                if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
-                break;
-            }
-            options.Position(anchor.TransformToVisual(FileList()).TransformPoint({ 48, 24 }));
-        }
+        options.Position(list_point);
         options.ShowMode(Primitives::FlyoutShowMode::Standard);
         menu.ShowAt(FileList(), options);
+    }
+
+    void MainWindow::ShowDoraMenuAtSelection()
+    {
+        // Keyboard: open at the first selected row (or the list's corner).
+        UIElement anchor = FileList();
+        for (auto const& range : FileList().SelectedRanges())
+        {
+            if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
+            break;
+        }
+        const auto p = anchor.TransformToVisual(Root()).TransformPoint({ 48, 24 });
+        const double scale = Root().XamlRoot().RasterizationScale();
+        POINT screen{ static_cast<LONG>(p.X * scale), static_cast<LONG>(p.Y * scale) };
+        ::ClientToScreen(m_hwnd, &screen);
+        ShowDoraMenu(screen, anchor.TransformToVisual(FileList()).TransformPoint({ 48, 24 }));
     }
 
     void MainWindow::OnPathBoxKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
@@ -1425,7 +1486,7 @@ namespace winrt::Dora::implementation
         if (args.Key() == Windows::System::VirtualKey::Escape)
         {
             HidePathBox();
-            FileList().Focus(FocusState::Programmatic);
+            FocusList();
             args.Handled(true);
             return;
         }
@@ -1447,7 +1508,7 @@ namespace winrt::Dora::implementation
         // No existence check here: on an unreachable network path it would block the UI thread
         // for many seconds. The background load reports "doesn't exist" / "isn't answering".
         Navigate(typed);
-        FileList().Focus(FocusState::Programmatic);
+        FocusList();
     }
 
     void MainWindow::OnPathBoxLostFocus(IInspectable const&, RoutedEventArgs const&) { HidePathBox(); }
@@ -1504,6 +1565,24 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnForwardAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
+        // In the list with something selected, Alt+Right opens the item menu (feedback.md);
+        // anywhere else it stays Forward (mouse button 5 is Forward too).
+        auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<DependencyObject>();
+        bool in_list = false;
+        for (auto node = focused; node; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (node == FileList())
+            {
+                in_list = true;
+                break;
+            }
+        }
+        if (in_list && FileList().SelectedRanges().Size() > 0)
+        {
+            ShowDoraMenuAtSelection();
+            args.Handled(true);
+            return;
+        }
         GoForward();
         args.Handled(true);
     }
@@ -1631,14 +1710,14 @@ namespace winrt::Dora::implementation
         if (single_folder)
             add(items, L"Open in new tab", L"\uE8A7", nullptr, [first_path](MainWindow& w) { w.AddTab(first_path, w.m_active->sort, true); });
         if (single_file)
-            add(items, L"Open with…", L"\uE7AC", nullptr, [first_path](MainWindow& w) { app::shell::OpenWith(w.m_hwnd, first_path); });
+            add(items, L"Open with…", L"\uE7AC", L"Alt+Enter", [first_path](MainWindow& w) { app::shell::OpenWith(w.m_hwnd, first_path); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Cut", L"\uE8C6", L"Ctrl+X", [](MainWindow& w) { w.CopySelection(true); });
         add(items, L"Copy", L"\uE8C8", L"Ctrl+C", [](MainWindow& w) { w.CopySelection(false); });
         add(items, L"Delete", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(false); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
-        add(items, L"Properties", L"\uE946", L"Alt+Enter", [](MainWindow& w) { w.ShowProperties(); });
+        add(items, L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
 
         MenuFlyoutSubItem more;
         more.Text(L"More");
@@ -1802,7 +1881,16 @@ namespace winrt::Dora::implementation
         args.Handled(true);
     }
     void MainWindow::OnCopyPathAccelerator(Accelerator const&, AcceleratorArgs const& args) { CopyPaths(false); args.Handled(true); }
-    void MainWindow::OnPropertiesAccelerator(Accelerator const&, AcceleratorArgs const& args) { ShowProperties(); args.Handled(true); }
+    void MainWindow::OnPropertiesAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        // Alt+Enter: "Open with" for a file (feedback.md); folders have no Open with, so Properties.
+        const auto picked = SelectedEntries();
+        if (picked.size() == 1 && !picked.front().is_directory() && m_active)
+            app::shell::OpenWith(m_hwnd, join(m_active->path, picked.front().name));
+        else
+            ShowProperties();
+        args.Handled(true);
+    }
     void MainWindow::OnNewFolderAccelerator(Accelerator const&, AcceleratorArgs const& args) { CreateNewItem(true); args.Handled(true); }
 
     // ---- drag (marquee) selection -------------------------------------------------------------
@@ -1850,6 +1938,7 @@ namespace winrt::Dora::implementation
         m_marqueeStart = { point.Position().X, static_cast<float>(point.Position().Y + offset) };
         m_marqueeAdditive = (args.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) == Windows::System::VirtualKeyModifiers::Control;
         m_marqueeRange = { -1, -1 };
+        m_pressPoint = point;
 
         // Pressed on a row? Holding still for a moment picks it up for a file drag.
         m_pressIndex = -1;
@@ -1880,7 +1969,10 @@ namespace winrt::Dora::implementation
                     if (self->IsSelected(self->m_pressIndex)) entries = self->SelectedEntries();
                     else if (auto e = self->m_source->EntryAt(static_cast<std::uint32_t>(self->m_pressIndex))) entries.push_back(*e);
                     if (!entries.empty() && self->m_active)
+                    {
                         self->m_dragPrep = self->PrepareDragAsync(self->m_active->path, std::move(entries), self->m_pressIndex);
+                        self->StartItemDrag(); // the drag image appears now, without waiting for a move
+                    }
                 });
             }
             m_holdTimer.Stop();
@@ -1907,24 +1999,6 @@ namespace winrt::Dora::implementation
             if (dx * dx + dy * dy < drag_threshold * drag_threshold) return;
 
             if (m_holdTimer) m_holdTimer.Stop();
-            if (m_dragArmed)
-            {
-                // Held, then moved: drag the files. The pressed row joins the selection if needed.
-                const auto index = m_pressIndex;
-                EndMarquee();
-                if (!IsSelected(index)) FileList().SelectedIndex(index);
-                FileList().ReleasePointerCaptures();
-                args.Handled(true);
-                if (!m_active || !m_dragPrep) return;
-                // XAML's own drag (not OLE DoDragDrop: its loop misses the button release under
-                // WinUI's pointer input). Files and drag image were prepared during the hold.
-                UIElement source = FileList();
-                if (auto row = FileList().ContainerFromIndex(index).try_as<UIElement>()) source = row;
-                m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { OnDragStarting(e); });
-                StartDragWhenReady(source, args.GetCurrentPoint(source));
-                return;
-            }
-
             m_marqueeActive = true;
             FileList().CapturePointer(args.Pointer());
             // Ctrl+drag adds to what was selected before; a plain drag starts a new selection.
@@ -2048,7 +2122,10 @@ namespace winrt::Dora::implementation
         if (auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<ListViewItem>())
         {
             const auto index = FileList().IndexFromContainer(focused);
-            if (index >= 0 && !IsSelected(index)) cursor = index;
+            std::int64_t selected = 0;
+            for (auto const& r : FileList().SelectedRanges()) selected += static_cast<std::int64_t>(r.Length());
+            // Unselected row: always. Selected row: only within a multi-selection (feedback.md).
+            if (index >= 0 && (!IsSelected(index) || selected > 1)) cursor = index;
         }
         m_source->SetCursor(cursor);
     }
@@ -2093,6 +2170,15 @@ namespace winrt::Dora::implementation
     MainWindow::DropPlan MainWindow::PlanDrop(Windows::Foundation::Point list_point,
                                               Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers)
     {
+        if (m_ownDrag)
+        {
+            // Held a row and let go without moving: a long click, not a drop (else Ctrl+long-click
+            // would duplicate the file).
+            POINT now{};
+            ::GetCursorPos(&now);
+            const long dx = now.x - m_dragOrigin.x, dy = now.y - m_dragOrigin.y;
+            if (dx * dx + dy * dy < 8 * 8) return {};
+        }
         using Modifiers = Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers;
         DropPlan plan;
         if (!m_active) return plan;
@@ -2114,8 +2200,11 @@ namespace winrt::Dora::implementation
         plan.target = std::move(target);
         if (plan.target.empty()) return plan;
 
-        if ((modifiers & Modifiers::Shift) == Modifiers::Shift) plan.move = true;
-        else if ((modifiers & Modifiers::Control) == Modifiers::Control) plan.move = false;
+        // The drag's reported modifiers stay empty for drags started in Dora; read the keyboard.
+        const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 || (modifiers & Modifiers::Shift) == Modifiers::Shift;
+        const bool ctrl = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 || (modifiers & Modifiers::Control) == Modifiers::Control;
+        if (shift && !ctrl) plan.move = true;
+        else if (ctrl) plan.move = false;
         else plan.move = !m_dragSources.empty() && same_path(volume_of(m_dragSources.front()), volume_of(plan.target));
 
         plan.valid = true;
@@ -2142,20 +2231,29 @@ namespace winrt::Dora::implementation
             args.AcceptedOperation(Op::None);
             return;
         }
-        const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
+        const auto position = args.GetPosition(FileList());
+        const auto plan = PlanDrop(position, args.Modifiers());
         if (!plan.valid)
         {
             args.AcceptedOperation(Op::None);
+            ApplyDragLook(args, true); // no "not allowed" bubble either
+            args.DragUIOverride().IsGlyphVisible(false);
+            HideDropHighlight();
             return;
         }
         args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
-        args.DragUIOverride().Caption((plan.move ? L"Move to " : L"Copy to ") + leaf_name(plan.target));
-        args.DragUIOverride().IsCaptionVisible(true);
+        ApplyDragLook(args, plan.move);
+        // Show where it lands: the folder row under the pointer, or the whole list for this folder.
+        const auto row = RowAt(position);
+        const bool on_folder_row = row >= 0 && m_source->EntryAt(static_cast<std::uint32_t>(row)) &&
+                                   m_source->EntryAt(static_cast<std::uint32_t>(row))->is_directory();
+        ShowDropHighlight(on_folder_row ? row : -1, !on_folder_row, !plan.move);
     }
 
     void MainWindow::OnListDrop(IInspectable const&, DragEventArgs const& args)
     {
         DragHoverEnd();
+        HideDropHighlight();
         const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
         if (plan.valid) DropAsync(args, plan);
     }
@@ -2188,6 +2286,7 @@ namespace winrt::Dora::implementation
         m_dragReady = false;
         m_dragItems.clear();
         m_dragImage = nullptr;
+        m_dragImageCopy = nullptr;
         try
         {
             // The drag image: icon + name of the first item; several items become a stack with a count.
@@ -2213,15 +2312,23 @@ namespace winrt::Dora::implementation
             GhostGlyph().Foreground(app_resource<Media::Brush>(entries.front().is_directory() ? L"DoraFolderBrush" : L"DoraMutedBrush"));
             DragGhost().UpdateLayout();
 
-            Media::Imaging::RenderTargetBitmap render;
-            co_await render.RenderAsync(DragGhost());
-            auto pixels = co_await render.GetPixelsAsync();
-            if (render.PixelWidth() > 0)
+            // Two looks: plain (move) and with a + badge (copy); DragOver switches between them.
+            for (int variant = 0; variant < 2; ++variant)
             {
-                m_dragImage = Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromBuffer(
-                    pixels, Windows::Graphics::Imaging::BitmapPixelFormat::Bgra8, render.PixelWidth(), render.PixelHeight(),
-                    Windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied);
+                GhostCopyBadge().Visibility(variant == 1 ? Visibility::Visible : Visibility::Collapsed);
+                DragGhost().UpdateLayout();
+                Media::Imaging::RenderTargetBitmap render;
+                co_await render.RenderAsync(DragGhost());
+                auto pixels = co_await render.GetPixelsAsync();
+                if (render.PixelWidth() > 0)
+                {
+                    auto image = Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromBuffer(
+                        pixels, Windows::Graphics::Imaging::BitmapPixelFormat::Bgra8, render.PixelWidth(), render.PixelHeight(),
+                        Windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied);
+                    (variant == 0 ? m_dragImage : m_dragImageCopy) = image;
+                }
             }
+            GhostCopyBadge().Visibility(Visibility::Collapsed);
 
             // The files themselves, as storage items (what Explorer and other apps accept).
             std::vector<Windows::Storage::IStorageItem> items;
@@ -2268,11 +2375,15 @@ namespace winrt::Dora::implementation
         catch (...)
         {
         }
-        // The drag is over, wherever it ended: stop watching modifier keys.
+        // The drag is over, wherever it ended: stop watching modifier keys, put the row back.
+        m_ownDrag = false;
         m_dragOverCount = 0;
         if (m_dragKeyTimer) m_dragKeyTimer.Stop();
+        HideDropHighlight();
+        if (auto row = source.try_as<UIElement>()) row.Opacity(1.0);
         m_dragItems.clear();
         m_dragImage = nullptr;
+        m_dragImageCopy = nullptr;
     }
 
     void MainWindow::OnDragStarting(DragStartingEventArgs const& args)
@@ -2341,11 +2452,12 @@ namespace winrt::Dora::implementation
             if (!plan.valid)
             {
                 args.AcceptedOperation(Op::None);
+                ApplyDragLook(args, true);
+                args.DragUIOverride().IsGlyphVisible(false);
                 return;
             }
             args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
-            args.DragUIOverride().Caption((plan.move ? L"Move to " : L"Copy to ") + leaf_name(plan.target));
-            args.DragUIOverride().IsCaptionVisible(true);
+            ApplyDragLook(args, plan.move);
         });
         element.DragLeave([this, highlight, stop](IInspectable const& sender, DragEventArgs const&) {
             DragHoverEnd();
@@ -2403,5 +2515,80 @@ namespace winrt::Dora::implementation
         if (m_dragOverCount > 0 && --m_dragOverCount > 0) return;
         m_dragOverCount = 0;
         if (m_dragKeyTimer) m_dragKeyTimer.Stop();
+    }
+
+    void MainWindow::StartItemDrag()
+    {
+        // Held still on a row: this press is a file drag, not a selection drag.
+        const auto index = m_pressIndex;
+        m_marqueeArmed = false;
+        m_marqueeActive = false;
+        m_dragArmed = false;
+        if (index < 0 || !m_dragPrep || !m_pressPoint) return;
+        if (!IsSelected(index)) FileList().SelectedIndex(index);
+        FileList().ReleasePointerCaptures();
+        UIElement source = FileList();
+        if (auto row = FileList().ContainerFromIndex(index).try_as<UIElement>()) source = row;
+        m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { OnDragStarting(e); });
+        m_ownDrag = true;
+        ::GetCursorPos(&m_dragOrigin);
+        StartDragWhenReady(source, m_pressPoint);
+    }
+
+    void MainWindow::ApplyDragLook(DragEventArgs const& args, bool move)
+    {
+        // No caption popup: the target lights up instead. A drag from Dora shows its own image,
+        // with a + badge while copying; drags from other apps keep Windows' small copy/move glyph.
+        auto look = args.DragUIOverride();
+        look.IsCaptionVisible(false);
+        auto const& image = move ? m_dragImage : m_dragImageCopy;
+        if (image)
+        {
+            look.IsGlyphVisible(false);
+            look.SetContentFromSoftwareBitmap(image, { 14, 14 });
+        }
+    }
+
+    void MainWindow::ShowDropHighlight(std::int32_t row, bool whole_list, bool copy)
+    {
+        auto highlight = DropHighlight();
+        auto scroller = ListScroller();
+        const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+        const double width = FileList().ActualWidth();
+        if (whole_list)
+        {
+            Canvas::SetLeft(highlight, 6);
+            Canvas::SetTop(highlight, 2);
+            highlight.Width(std::max(0.0, width - 12));
+            highlight.Height(std::max(0.0, FileList().ActualHeight() - 6));
+        }
+        else
+        {
+            Canvas::SetLeft(highlight, 12);
+            Canvas::SetTop(highlight, row * row_height - offset);
+            highlight.Width(std::max(0.0, width - 24));
+            highlight.Height(row_height);
+        }
+        // Copy: dashed outline (the dragged image also shows a +). Move: solid.
+        Media::DoubleCollection dashes;
+        if (copy)
+        {
+            dashes.Append(4);
+            dashes.Append(3);
+        }
+        highlight.StrokeDashArray(dashes);
+        highlight.Visibility(Visibility::Visible);
+    }
+
+    void MainWindow::HideDropHighlight()
+    {
+        DropHighlight().Visibility(Visibility::Collapsed);
+    }
+
+    void MainWindow::FocusList()
+    {
+        // An empty ListView cannot hold focus; the sink keeps keys (Backspace, Left) working.
+        if (m_source && m_source->Size() == 0) FocusSink().Focus(FocusState::Programmatic);
+        else FileList().Focus(FocusState::Programmatic);
     }
 }

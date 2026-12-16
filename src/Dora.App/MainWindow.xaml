@@ -183,7 +183,7 @@
 
                 <!-- The file list -->
                 <ListView x:Name="FileList" Grid.Row="2" KeyboardAcceleratorPlacementMode="Hidden" Padding="12,0,12,4" SelectionMode="Extended"
-                          IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped" KeyDown="OnFileListKeyDown"
+                          IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped"
                           SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
                           AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop">
                     <ListView.KeyboardAccelerators>
@@ -290,14 +290,28 @@
                                 </Border>
                             </StackPanel>
                         </Border>
+                        <!-- Shown on the "copy" variant of the drag image. -->
+                        <Border x:Name="GhostCopyBadge" Visibility="Collapsed" Width="18" Height="18" CornerRadius="9"
+                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"
+                                Background="{StaticResource DoraAccentBrush}" BorderBrush="#141416" BorderThickness="2">
+                            <FontIcon Glyph="&#xE710;" FontSize="9" FontWeight="Bold" Foreground="#141416" />
+                        </Border>
                     </Grid>
                 </Canvas>
 
                 <!-- Drag-selection rectangle, drawn over the list -->
                 <Canvas x:Name="MarqueeLayer" Grid.Row="2" IsHitTestVisible="False">
+                    <!-- Drop target while dragging files over the list: a folder row, or the whole list. -->
+                    <Rectangle x:Name="DropHighlight" Visibility="Collapsed" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
+                               Stroke="#9D8CFF" Fill="#1F9D8CFF" />
                     <Rectangle x:Name="Marquee" Visibility="Collapsed" RadiusX="4" RadiusY="4" StrokeThickness="1"
                                Stroke="#9D8CFF" Fill="#269D8CFF" />
                 </Canvas>
+
+                <!-- Holds keyboard focus while the list is empty (an empty ListView cannot), so keys like
+                     Backspace / Left still work there. -->
+                <ContentControl x:Name="FocusSink" Grid.Row="2" Width="0" Height="0" IsTabStop="True"
+                                UseSystemFocusVisuals="False" AutomationProperties.Name="Empty folder" />
 
                 <!-- Shown when a folder takes a while and nothing has arrived yet -->
                 <StackPanel x:Name="LoadingPanel" Grid.Row="2" Visibility="Collapsed" Spacing="12"
