@@ -212,6 +212,8 @@
                             <!-- No system focus rectangle; the template draws a quiet outline only for the
                                  keyboard cursor on an unselected row (see UpdateFocusVisual). -->
                             <Setter Property="UseSystemFocusVisuals" Value="False" />
+                            <!-- Template fills the whole row, so the cursor outline is full height. -->
+                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
                             <Setter Property="Margin" Value="0" />
                             <Setter Property="CornerRadius" Value="9" />
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -262,6 +264,34 @@
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <!-- The drag image (icon + name, a stack with a count for several items). Kept off-screen
+                     and rendered to a bitmap for the drag; see PrepareDragAsync. -->
+                <Canvas Grid.Row="2" IsHitTestVisible="False">
+                    <Grid x:Name="DragGhost" Canvas.Left="-4000" Canvas.Top="0" Padding="4">
+                        <Border x:Name="GhostBack2" Margin="10,10,0,0" CornerRadius="10" Background="#26262C"
+                                BorderBrush="#3A3A42" BorderThickness="1" />
+                        <Border x:Name="GhostBack1" Margin="5,5,5,5" CornerRadius="10" Background="#2A2A31"
+                                BorderBrush="#3A3A42" BorderThickness="1" />
+                        <Border Margin="0,0,10,10" CornerRadius="10" Background="#2F2F37" BorderBrush="#45454E"
+                                BorderThickness="1" Padding="10,7">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Grid Width="20" Height="20" VerticalAlignment="Center">
+                                    <FontIcon x:Name="GhostGlyph" FontSize="18" Foreground="{StaticResource DoraMutedBrush}" />
+                                    <Image x:Name="GhostIcon" Width="20" Height="20" />
+                                </Grid>
+                                <TextBlock x:Name="GhostName" MaxWidth="240" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" Foreground="{StaticResource DoraTextBrush}" />
+                                <Border x:Name="GhostCount" MinWidth="20" Height="20" Padding="6,0" CornerRadius="10"
+                                        Background="{StaticResource DoraAccentBrush}" VerticalAlignment="Center">
+                                    <TextBlock x:Name="GhostCountText" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{StaticResource DoraWindowBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Canvas>
 
                 <!-- Drag-selection rectangle, drawn over the list -->
                 <Canvas x:Name="MarqueeLayer" Grid.Row="2" IsHitTestVisible="False">

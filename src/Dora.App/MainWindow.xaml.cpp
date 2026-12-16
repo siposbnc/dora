@@ -207,6 +207,7 @@ namespace winrt::Dora::implementation
                               box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
         FileList().PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
         FileList().GotFocus([this](auto&&, auto&&) { UpdateFocusVisual(); });
+        FileList().DragLeave([this](auto&&, auto&&) { DragHoverEnd(); });
         FileList().LostFocus([this](auto&&, auto&&) {
             m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
         });
@@ -300,6 +301,7 @@ namespace winrt::Dora::implementation
 
             auto button = make_quiet_button(content);
             button.Click([this, path](auto&&, auto&&) { Navigate(path); });
+            AttachDropTarget(button, [path]() { return path; });
             PlacesPanel().Children().Append(button);
         }
     }
@@ -395,6 +397,7 @@ namespace winrt::Dora::implementation
             button.HorizontalContentAlignment(HorizontalAlignment::Stretch);
             const std::wstring root = d.root;
             button.Click([self, root](auto&&, auto&&) { self->Navigate(root); });
+            self->AttachDropTarget(button, [root]() { return root; });
             self->DrivesPanel().Children().Append(button);
         }
     }
@@ -450,6 +453,13 @@ namespace winrt::Dora::implementation
 
         tab->item = item;
         m_tabs.push_back(tab);
+        // Drop on a tab: into that tab's folder. Hover a moment: the tab opens, to drop deeper inside.
+        AttachDropTarget(
+            item, [weak_tab = std::weak_ptr<TabState>(tab)]() { auto t = weak_tab.lock(); return t ? t->path : std::wstring{}; },
+            [weak = get_weak(), weak_tab = std::weak_ptr<TabState>(tab)]() {
+                auto self = weak.get();
+                if (auto t = weak_tab.lock(); self && t && t != self->m_active) self->Tabs().SelectedItem(t->item);
+            });
         UpdateTabHeader(*tab);
 
         auto items = Tabs().TabItems();
@@ -1110,6 +1120,7 @@ namespace winrt::Dora::implementation
             const std::wstring target = segments[i].second;
             const std::wstring child = segments[i + 1].first;
             button.Click([this, target, child](auto&&, auto&&) { Navigate(target, true, child); });
+            AttachDropTarget(button, [target]() { return target; }); // drop on a parent folder
             crumbs.Append(button);
 
             TextBlock slash;
@@ -1864,6 +1875,12 @@ namespace winrt::Dora::implementation
                     if (!self || !self->m_marqueeArmed || self->m_marqueeActive) return;
                     self->m_dragArmed = true;
                     self->SetPressedRowLifted(true); // feedback: the row is picked up
+                    // Get files + drag image ready now, so the drag starts the instant the pointer moves.
+                    std::vector<core::FileEntry> entries;
+                    if (self->IsSelected(self->m_pressIndex)) entries = self->SelectedEntries();
+                    else if (auto e = self->m_source->EntryAt(static_cast<std::uint32_t>(self->m_pressIndex))) entries.push_back(*e);
+                    if (!entries.empty() && self->m_active)
+                        self->m_dragPrep = self->PrepareDragAsync(self->m_active->path, std::move(entries), self->m_pressIndex);
                 });
             }
             m_holdTimer.Stop();
@@ -1896,19 +1913,15 @@ namespace winrt::Dora::implementation
                 const auto index = m_pressIndex;
                 EndMarquee();
                 if (!IsSelected(index)) FileList().SelectedIndex(index);
-                const auto names = SelectedNames();
                 FileList().ReleasePointerCaptures();
                 args.Handled(true);
-                if (names.empty() || !m_active) return;
+                if (!m_active || !m_dragPrep) return;
                 // XAML's own drag (not OLE DoDragDrop: its loop misses the button release under
-                // WinUI's pointer input). The data is filled in OnListDragStarting.
-                m_dragOutFolder = m_active->path;
-                m_dragOutNames = names;
-                // Drag from the pressed row so the drag image is that row (not the whole list).
+                // WinUI's pointer input). Files and drag image were prepared during the hold.
                 UIElement source = FileList();
                 if (auto row = FileList().ContainerFromIndex(index).try_as<UIElement>()) source = row;
-                m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { FillDragData(e); });
-                source.StartDragAsync(args.GetCurrentPoint(source)); // completes when dropped; live updates show the result
+                m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { OnDragStarting(e); });
+                StartDragWhenReady(source, args.GetCurrentPoint(source));
                 return;
             }
 
@@ -2085,11 +2098,21 @@ namespace winrt::Dora::implementation
         if (!m_active) return plan;
 
         // Over a folder row: into that folder. Anywhere else: into the folder on screen.
-        plan.target = m_active->path;
+        std::wstring target = m_active->path;
         if (const auto row = RowAt(list_point); row >= 0)
         {
-            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(row)); e && e->is_directory()) plan.target = join(m_active->path, e->name);
+            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(row)); e && e->is_directory()) target = join(m_active->path, e->name);
         }
+        return PlanDropTo(std::move(target), modifiers);
+    }
+
+    MainWindow::DropPlan MainWindow::PlanDropTo(std::wstring target,
+                                                Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers)
+    {
+        using Modifiers = Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers;
+        DropPlan plan;
+        plan.target = std::move(target);
+        if (plan.target.empty()) return plan;
 
         if ((modifiers & Modifiers::Shift) == Modifiers::Shift) plan.move = true;
         else if ((modifiers & Modifiers::Control) == Modifiers::Control) plan.move = false;
@@ -2105,49 +2128,9 @@ namespace winrt::Dora::implementation
         return plan;
     }
 
-    fire_and_forget MainWindow::FillDragData(DragStartingEventArgs args)
-    {
-        // Real files on the drag, so Explorer, the desktop, mail and other apps accept them.
-        using Windows::Storage::IStorageItem;
-        auto weak = get_weak();
-        auto deferral = args.GetDeferral();
-        // Never let a failure here escape: in a fire_and_forget it would end the process.
-        try
-        {
-        args.Data().RequestedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy |
-                                       Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move |
-                                       Windows::ApplicationModel::DataTransfer::DataPackageOperation::Link);
-        const auto folder = m_dragOutFolder;
-        const auto names = m_dragOutNames;
-        std::vector<IStorageItem> items;
-        for (auto const& name : names)
-        {
-            const auto path = join(folder, name);
-            try
-            {
-                const DWORD attributes = ::GetFileAttributesW(core::to_extended_length_path(path).c_str());
-                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
-                    items.push_back(co_await Windows::Storage::StorageFolder::GetFolderFromPathAsync(path));
-                else
-                    items.push_back(co_await Windows::Storage::StorageFile::GetFileFromPathAsync(path));
-            }
-            catch (...)
-            {
-                // Vanished or inaccessible: drag the rest.
-            }
-        }
-        if (items.empty()) args.Cancel(true);
-        else args.Data().SetStorageItems(items);
-        }
-        catch (...)
-        {
-            args.Cancel(true);
-        }
-        deferral.Complete();
-    }
-
     void MainWindow::OnListDragEnter(IInspectable const&, DragEventArgs const& args)
     {
+        DragHoverBegin();
         FetchDragSources(args.DataView());
     }
 
@@ -2172,6 +2155,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnListDrop(IInspectable const&, DragEventArgs const& args)
     {
+        DragHoverEnd();
         const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
         if (plan.valid) DropAsync(args, plan);
     }
@@ -2193,5 +2177,231 @@ namespace winrt::Dora::implementation
         if (!self || paths.empty()) co_return;
         // Windows' own engine: progress, conflicts and undo like Explorer. Live updates show the result.
         app::shell::TransferPaths(self->m_hwnd, paths, plan.target, plan.move);
+    }
+
+    // ---- dragging files out --------------------------------------------------------------------
+
+    Windows::Foundation::IAsyncAction MainWindow::PrepareDragAsync(std::wstring folder, std::vector<core::FileEntry> entries,
+                                                                   std::int32_t first_index)
+    {
+        auto strong = get_strong();
+        m_dragReady = false;
+        m_dragItems.clear();
+        m_dragImage = nullptr;
+        try
+        {
+            // The drag image: icon + name of the first item; several items become a stack with a count.
+            const auto count = entries.size();
+            GhostName().Text(entries.front().name);
+            GhostCount().Visibility(count > 1 ? Visibility::Visible : Visibility::Collapsed);
+            GhostCountText().Text(std::to_wstring(count));
+            GhostBack1().Visibility(count > 1 ? Visibility::Visible : Visibility::Collapsed);
+            GhostBack2().Visibility(count > 2 ? Visibility::Visible : Visibility::Collapsed);
+            Media::ImageSource icon{ nullptr };
+            hstring glyph = entries.front().is_directory() ? L"\uE8B7" : L"\uE8A5";
+            if (first_index >= 0 && static_cast<std::uint32_t>(first_index) < m_source->Size())
+            {
+                if (auto item = m_source->GetAt(static_cast<std::uint32_t>(first_index)).try_as<Dora::FileItem>())
+                {
+                    icon = item.Icon();
+                    glyph = item.Glyph();
+                }
+            }
+            GhostIcon().Source(icon);
+            GhostGlyph().Glyph(glyph);
+            GhostGlyph().Visibility(icon ? Visibility::Collapsed : Visibility::Visible);
+            GhostGlyph().Foreground(app_resource<Media::Brush>(entries.front().is_directory() ? L"DoraFolderBrush" : L"DoraMutedBrush"));
+            DragGhost().UpdateLayout();
+
+            Media::Imaging::RenderTargetBitmap render;
+            co_await render.RenderAsync(DragGhost());
+            auto pixels = co_await render.GetPixelsAsync();
+            if (render.PixelWidth() > 0)
+            {
+                m_dragImage = Windows::Graphics::Imaging::SoftwareBitmap::CreateCopyFromBuffer(
+                    pixels, Windows::Graphics::Imaging::BitmapPixelFormat::Bgra8, render.PixelWidth(), render.PixelHeight(),
+                    Windows::Graphics::Imaging::BitmapAlphaMode::Premultiplied);
+            }
+
+            // The files themselves, as storage items (what Explorer and other apps accept).
+            std::vector<Windows::Storage::IStorageItem> items;
+            for (auto const& entry : entries)
+            {
+                const auto path = join(folder, entry.name);
+                try
+                {
+                    if (entry.is_directory()) items.push_back(co_await Windows::Storage::StorageFolder::GetFolderFromPathAsync(path));
+                    else items.push_back(co_await Windows::Storage::StorageFile::GetFileFromPathAsync(path));
+                }
+                catch (...)
+                {
+                    // vanished or inaccessible: drag the rest
+                }
+            }
+            m_dragItems = std::move(items);
+            m_dragReady = !m_dragItems.empty();
+        }
+        catch (...)
+        {
+            m_dragReady = false;
+        }
+    }
+
+    fire_and_forget MainWindow::StartDragWhenReady(UIElement source, Microsoft::UI::Input::PointerPoint point)
+    {
+        auto strong = get_strong();
+        try
+        {
+            co_await m_dragPrep; // usually finished during the hold already
+        }
+        catch (...)
+        {
+        }
+        m_dragPrep = nullptr;
+        // Only while the button is still down (a released button means it was a click after all).
+        const int button = ::GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+        if (!m_dragReady || (::GetAsyncKeyState(button) & 0x8000) == 0) co_return;
+        try
+        {
+            co_await source.StartDragAsync(point);
+        }
+        catch (...)
+        {
+        }
+        // The drag is over, wherever it ended: stop watching modifier keys.
+        m_dragOverCount = 0;
+        if (m_dragKeyTimer) m_dragKeyTimer.Stop();
+        m_dragItems.clear();
+        m_dragImage = nullptr;
+    }
+
+    void MainWindow::OnDragStarting(DragStartingEventArgs const& args)
+    {
+        try
+        {
+            if (!m_dragReady)
+            {
+                args.Cancel(true);
+                return;
+            }
+            using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+            args.Data().RequestedOperation(Op::Copy | Op::Move | Op::Link);
+            args.Data().SetStorageItems(m_dragItems);
+            if (m_dragImage) args.DragUI().SetContentFromSoftwareBitmap(m_dragImage, { 14, 14 });
+        }
+        catch (...)
+        {
+            args.Cancel(true);
+        }
+    }
+
+    // ---- drop targets outside the list (tabs, breadcrumb, sidebar) ----------------------------
+
+    void MainWindow::AttachDropTarget(UIElement const& element, std::function<std::wstring()> target,
+                                      std::function<void()> on_long_hover)
+    {
+        element.AllowDrop(true);
+        auto timer = std::make_shared<Microsoft::UI::Dispatching::DispatcherQueueTimer>(nullptr);
+        auto highlight = [](UIElement const& e, bool on) {
+            if (auto control = e.try_as<Control>())
+            {
+                if (on) control.Background(app_resource<Media::Brush>(L"DoraSelectionBrush"));
+                else control.ClearValue(Control::BackgroundProperty());
+            }
+        };
+        auto stop = [timer] {
+            if (*timer) (*timer).Stop();
+        };
+
+        element.DragEnter([this, highlight, timer, on_long_hover](IInspectable const& sender, DragEventArgs const& args) {
+            FetchDragSources(args.DataView());
+            DragHoverBegin();
+            highlight(sender.as<UIElement>(), true);
+            if (on_long_hover)
+            {
+                // Spring-loaded: hovering a moment opens it (e.g. a tab), to drop deeper inside.
+                if (!*timer)
+                {
+                    *timer = m_dispatcher.CreateTimer();
+                    (*timer).IsRepeating(false);
+                    (*timer).Interval(std::chrono::milliseconds(600));
+                    (*timer).Tick([on_long_hover](auto&&, auto&&) { on_long_hover(); });
+                }
+                (*timer).Start();
+            }
+        });
+        element.DragOver([this, target](IInspectable const&, DragEventArgs const& args) {
+            using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+            if (!args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
+            {
+                args.AcceptedOperation(Op::None);
+                return;
+            }
+            const auto plan = PlanDropTo(target(), args.Modifiers());
+            if (!plan.valid)
+            {
+                args.AcceptedOperation(Op::None);
+                return;
+            }
+            args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
+            args.DragUIOverride().Caption((plan.move ? L"Move to " : L"Copy to ") + leaf_name(plan.target));
+            args.DragUIOverride().IsCaptionVisible(true);
+        });
+        element.DragLeave([this, highlight, stop](IInspectable const& sender, DragEventArgs const&) {
+            DragHoverEnd();
+            highlight(sender.as<UIElement>(), false);
+            stop();
+        });
+        element.Drop([this, highlight, stop, target](IInspectable const& sender, DragEventArgs const& args) {
+            DragHoverEnd();
+            highlight(sender.as<UIElement>(), false);
+            stop();
+            const auto plan = PlanDropTo(target(), args.Modifiers());
+            if (plan.valid) DropAsync(args, plan);
+        });
+    }
+
+    // While something is dragged over Dora, Ctrl/Shift changes must update copy/move (and the
+    // caption) at once. XAML only re-asks on pointer movement, so when the keys change we move the
+    // pointer one pixel and straight back: invisible, but it makes the drag ask again.
+    void MainWindow::DragHoverBegin()
+    {
+        if (++m_dragOverCount > 1) return;
+        auto keys = [] { return ((::GetAsyncKeyState(VK_CONTROL) & 0x8000) ? 1 : 0) | ((::GetAsyncKeyState(VK_SHIFT) & 0x8000) ? 2 : 0); };
+        m_dragKeys = keys();
+        if (!m_dragKeyTimer)
+        {
+            m_dragKeyTimer = m_dispatcher.CreateTimer();
+            m_dragKeyTimer.Interval(std::chrono::milliseconds(40));
+            m_dragKeyTimer.Tick([weak = get_weak(), keys](auto&&, auto&&) {
+                auto self = weak.get();
+                if (!self) return;
+                const int now = keys();
+                if (now == self->m_dragKeys) return;
+                self->m_dragKeys = now;
+                POINT p{};
+                ::GetCursorPos(&p);
+                const int left = ::GetSystemMetrics(SM_XVIRTUALSCREEN), top = ::GetSystemMetrics(SM_YVIRTUALSCREEN);
+                const int width = ::GetSystemMetrics(SM_CXVIRTUALSCREEN), height = ::GetSystemMetrics(SM_CYVIRTUALSCREEN);
+                auto absolute = [&](int x, int y) {
+                    INPUT in{};
+                    in.type = INPUT_MOUSE;
+                    in.mi.dx = static_cast<LONG>((x - left) * 65535LL / std::max(1, width - 1));
+                    in.mi.dy = static_cast<LONG>((y - top) * 65535LL / std::max(1, height - 1));
+                    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+                    return in;
+                };
+                INPUT inputs[]{ absolute(p.x + 1, p.y), absolute(p.x, p.y) };
+                ::SendInput(2, inputs, sizeof(INPUT));
+            });
+        }
+        m_dragKeyTimer.Start();
+    }
+
+    void MainWindow::DragHoverEnd()
+    {
+        if (m_dragOverCount > 0 && --m_dragOverCount > 0) return;
+        m_dragOverCount = 0;
+        if (m_dragKeyTimer) m_dragKeyTimer.Stop();
     }
 }

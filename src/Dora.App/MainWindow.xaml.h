@@ -9,6 +9,7 @@
 #include "dora/core/watcher.h"
 
 #include <cstdio>
+#include <functional>
 #include <deque>
 
 namespace winrt::Dora::implementation
@@ -189,7 +190,17 @@ namespace winrt::Dora::implementation
         DropPlan PlanDrop(Windows::Foundation::Point list_point, Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers);
         fire_and_forget FetchDragSources(Windows::ApplicationModel::DataTransfer::DataPackageView view);
         fire_and_forget DropAsync(Microsoft::UI::Xaml::DragEventArgs args, DropPlan plan);
-        fire_and_forget FillDragData(Microsoft::UI::Xaml::DragStartingEventArgs args);
+        DropPlan PlanDropTo(std::wstring target, Windows::ApplicationModel::DataTransfer::DragDrop::DragDropModifiers modifiers);
+        void AttachDropTarget(Microsoft::UI::Xaml::UIElement const& element, std::function<std::wstring()> target,
+                              std::function<void()> on_long_hover = nullptr);
+        void DragHoverBegin();
+        void DragHoverEnd();
+
+        // Dragging files out
+        Windows::Foundation::IAsyncAction PrepareDragAsync(std::wstring folder, std::vector<::dora::core::FileEntry> entries,
+                                                           std::int32_t first_index);
+        fire_and_forget StartDragWhenReady(Microsoft::UI::Xaml::UIElement source, Microsoft::UI::Input::PointerPoint point);
+        void OnDragStarting(Microsoft::UI::Xaml::DragStartingEventArgs const& args);
         void GoBack();
         void GoForward();
         void GoUp();
@@ -219,8 +230,13 @@ namespace winrt::Dora::implementation
 
         // Paths being dragged over the list (fetched asynchronously on DragEnter).
         std::vector<std::wstring> m_dragSources;
-        std::wstring m_dragOutFolder;            // what we are dragging out
-        std::vector<std::wstring> m_dragOutNames;
+        Windows::Foundation::IAsyncAction m_dragPrep{ nullptr };            // files + image for the next drag
+        std::vector<Windows::Storage::IStorageItem> m_dragItems;
+        Windows::Graphics::Imaging::SoftwareBitmap m_dragImage{ nullptr };
+        bool m_dragReady = false;
+        int m_dragOverCount = 0;                                             // drag currently over our targets
+        int m_dragKeys = 0;                                                  // Ctrl/Shift state seen last
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_dragKeyTimer{ nullptr };
         Microsoft::UI::Xaml::UIElement::DragStarting_revoker m_dragStarting;
         std::uint64_t m_dragGeneration = 0;
         com_ptr<::dora::app::FileListSource> m_source;
