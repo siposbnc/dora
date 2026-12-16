@@ -2,11 +2,11 @@
 
 **Install (your step).** `dist\Dora.cer` is now `CN=Sipos Bence`. In an admin PowerShell:
 `Import-Certificate -FilePath D:\Dev\dora\dist\Dora.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`,
-then double-click `dist\Dora.appinstaller` (Dora 0.1.5.0, with everything below). The new publisher
+then double-click `dist\Dora.appinstaller` (Dora 0.1.6.0, with everything below). The new publisher
 makes it a new app identity next to the dev one (`CN=Dora Dev`): its settings, pins and session
 start fresh. Remove the dev one when you no longer need it:
 `Get-AppxPackage Dora.FileManager | Where-Object Publisher -eq 'CN=Dora Dev' | Remove-AppxPackage`.
-Tell me once it is installed: I will publish 0.1.6.0 and check that it updates itself.
+Tell me once it is installed: I will publish 0.1.7.0 and check that it updates itself.
 
 **Window splitting** (design: https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ)
 - Up to 4 splits, side by side or stacked; each has its own tabs, header, list and footer. The
