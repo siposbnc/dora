@@ -256,6 +256,7 @@ namespace winrt::Dora::implementation
         void ApplyKeyTexts(Pane& pane);
         std::vector<Command> m_commands;
         ::dora::core::Keymap m_keymap;
+        bool m_dialogOpen = false; // Settings is open: window keys stay off
         void BuildPlaces();
         fire_and_forget LoadDrivesAsync();
 

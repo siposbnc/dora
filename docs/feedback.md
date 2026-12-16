@@ -1,10 +1,3 @@
-## To do
-
-### Window splitting (2026-12-16)
-- Dual pane needs a full rework into window splitting. The active split is highlighted. Drag and drop from one split to another works the same as within one split.
-  - Decided: each split has its own tabs; up to 4 splits, side by side or stacked; create by dragging a tab to an edge, a shortcut, or menu entries.
-  - Design (Claude Design): https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ. Waiting for your OK on it before building.
-
 ## To be reviewed
 
 ### Navigation
@@ -36,10 +29,23 @@
 - Right click shows a horizontal resize pointer until moved.
   - Done: the menu now opens 3 px away from the pointer, so the pointer is no longer on the menu's edge (checked: normal arrow after right-click).
 
-### Certificate (2026-12-16)
-- Use my name, Sipos Bence, in the certificate instead of Dora Dev.
-  - Done: the package publisher is now CN=Sipos Bence (manifest and tools/package.ps1). The new certificate is made the next time tools/package.ps1 runs, which needs Dora closed.
-- Column toggles and views: confirmed OK by you.
+- Column toggles and views: confirmed OK by you (2026-12-16).
+
+### Window splitting, shortcuts, window position (2026-12-16)
+- Dual pane needs a full rework into window splitting. Active split highlighted. Drag and drop between splits works the same as within one.
+  - Done: up to 4 splits, side by side or stacked, each with its own tabs, header, list and footer. The active split has a violet outline; the others dim their selected tab, folder name and selection. Drag the gap between splits to resize.
+  - Done: make a split with F6 (when there is one), Ctrl+\ (right), Ctrl+Shift+\ (down), ... > Split, or by dragging a tab onto a split (the half it becomes lights up). Drop a tab on another split's tab strip to move it there. Closing a split's last tab closes the split; ... > Split > Close split moves its tabs to the next split.
+  - Done: files dragged into another split work exactly as within one (folder rows are targets; Ctrl copies, Shift moves). Verified on screen.
+  - Done: the layout and each split's tabs are remembered (when Settings > When Dora starts is "Open the tabs from last time").
+  - Design: https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ
+  - Review: dragging tabs between splits by hand (my test harness moves the mouse in jumps, which picked the neighbouring tab).
+- Shortcuts need to be configurable.
+  - Done: Settings > Shortcuts lists every command by group. Click a key, press the new one (Esc cancels, Backspace removes). A key taken from another command is reported. Reset all. Menus and tooltips show the current keys.
+  - Review: recording a key by hand (my harness's clicks moved focus out of the dialog).
+- Dora should reopen where (and on which screen) it was closed.
+  - Done: position, size, screen and maximized state are saved on close and restored on start; a spot on a screen that is gone is ignored. Verified on screen.
+- Certificate in my name.
+  - Done: publisher CN=Sipos Bence; dist/Dora.cer and the signed 0.1.4.0 package are made.
 
 ### Design (2026-12-16)
 - Utilize Claude Design at every UI and design choice. Menus/context menu/dropdowns/settings don't share the main window's design; unify the UI everywhere. The app needs a logo, without referencing Dora the Explorer (name only).

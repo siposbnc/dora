@@ -1,3 +1,50 @@
+# Notes for review: splits, shortcuts, window position, certificate (2026-12-16, evening)
+
+**Install (your step).** `dist\Dora.cer` is now `CN=Sipos Bence`. In an admin PowerShell:
+`Import-Certificate -FilePath D:\Dev\dora\dist\Dora.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`,
+then double-click `dist\Dora.appinstaller` (Dora 0.1.5.0, with everything below). The new publisher
+makes it a new app identity next to the dev one (`CN=Dora Dev`): its settings, pins and session
+start fresh. Remove the dev one when you no longer need it:
+`Get-AppxPackage Dora.FileManager | Where-Object Publisher -eq 'CN=Dora Dev' | Remove-AppxPackage`.
+Tell me once it is installed: I will publish 0.1.6.0 and check that it updates itself.
+
+**Window splitting** (design: https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ)
+- Up to 4 splits, side by side or stacked; each has its own tabs, header, list and footer. The
+  active one has a violet outline; the others dim their selected tab, folder name and selection.
+- Make one: Ctrl+\ (right), Ctrl+Shift+\ (down), F6 when there is one split, ... > Split, or drag a
+  tab onto a split (the half it becomes lights up, "Split right" etc.). Drop a tab on another
+  split's tab strip to move it. Drag the gap between splits to resize. F6 goes to the next split.
+- Closing a split's last tab closes the split. ... > Split > Close split moves its tabs next door.
+- Files dragged into another split behave exactly as within one: a folder row is the target,
+  empty space means that split's folder, Ctrl copies, Shift moves.
+- Narrow splits show fewer parent folders, a search icon instead of the box (click it or Ctrl+F),
+  and Name/Modified/Size only.
+- The layout and every split's tabs are saved in the session. You start Dora with "Open This PC",
+  so you will only see that with Settings > When Dora starts > "Open the tabs from last time".
+
+**Shortcuts** (Settings > Shortcuts): every command by group with its keys. Click a key, press the
+new one (Esc cancels, Backspace removes it). A key that another command had is moved and that is
+said under the title. Reset all shortcuts. Menus and tooltips show your keys.
+
+**Window position**: Dora reopens where it was closed, same size and screen (maximized too). A
+saved spot on a screen that is no longer there is ignored.
+
+Tested on screen: splitting (keys and F6), switching the active split by clicking, the active /
+other looks, dragging files onto a folder in another split, the tab drop zones, the Shortcuts page,
+the narrow header, window position across a restart. Core tests: 49 pass (layout, session, keys).
+
+**Please check by hand** (my test harness was unreliable here)
+- Drag a tab to another split and onto a split's edge. My harness moves the mouse in jumps, which
+  made the drag pick up the neighbouring tab once; with a real mouse it should take the tab you
+  grabbed. If not, tell me which tab moved.
+- Record a shortcut in Settings > Shortcuts with real keys. My clicks moved focus out of the
+  dialog, so my keys went to the window instead. (Window commands now never run while Settings
+  is open.)
+- During my second test Dora closed several times while idle (a normal close, no crash). If that
+  was you, fine; if not, tell me and I will dig into it.
+
+---
+
 # Notes for review: unified design and logo (2026-12-16, afternoon)
 
 What you asked: use Claude Design for UI choices, make menus, dropdowns and Settings match the

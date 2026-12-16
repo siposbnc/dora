@@ -4415,9 +4415,12 @@ namespace winrt::Dora::implementation
         content.Children().Append(keys_scroll);
         dialog.Content(content);
 
+        m_dialogOpen = true;
         const auto result = co_await dialog.ShowAsync();
         auto self = weak.get();
-        if (!self || result != ContentDialogResult::Primary) co_return;
+        if (!self) co_return;
+        self->m_dialogOpen = false;
+        if (result != ContentDialogResult::Primary) co_return;
         self->m_keymap = *keymap;
         try
         {
@@ -5480,6 +5483,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnWindowKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
     {
+        if (m_dialogOpen) return; // keys belong to the dialog (e.g. recording a shortcut)
         const auto vk = static_cast<std::uint32_t>(args.Key());
         switch (vk)
         {
