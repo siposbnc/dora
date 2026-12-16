@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "FileListSource.h"
 #include "FileItem.h"
+#include "ThumbnailHost.h"
 
 #include "dora/core/format.h"
 #include "dora/core/sort.h"
@@ -64,7 +65,8 @@ namespace dora::app
         : m_entries(std::make_shared<const EntryList>()),
           m_iconCache(large_icons),
           m_folderBrush(app_brush(L"DoraFolderBrush")),
-          m_fileBrush(app_brush(L"DoraMutedBrush"))
+          m_fileBrush(app_brush(L"DoraMutedBrush")),
+          m_dispatcher(Microsoft::UI::Dispatching::DispatcherQueue::GetForCurrentThread())
     {
     }
 
@@ -76,6 +78,9 @@ namespace dora::app
         m_entries = entries ? std::move(entries) : std::make_shared<const EntryList>();
         m_items.clear();
         m_items.resize(m_entries->size());
+        // Thumbnails still queued for the previous contents are not wanted any more.
+        ++m_thumbGeneration;
+        if (m_thumbSize > 0) ::dora::app::ThumbnailHost::Instance().SetGeneration(m_thumbGeneration);
         m_now = ::dora::core::now_ticks();
         m_changed(*this, make<ChangedArgs>(CollectionChange::Reset, 0u));
     }
@@ -116,6 +121,7 @@ namespace dora::app
                     item->SetIcon(icon);
                 }
             }
+            if (m_thumbSize > 0) RequestThumbnail(entry, item);
             if (IsChecked(index)) item->SetChecked(true);
             if (static_cast<std::int32_t>(index) == m_cursor) item->SetCursor(true);
             slot = item.as<IInspectable>();
@@ -226,5 +232,41 @@ namespace dora::app
                              SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES))
             name = info.szTypeName;
         return m_typeNames.emplace(std::move(key), std::move(name)).first->second;
+    }
+    void FileListSource::RequestThumbnail(::dora::core::FileEntry const& entry,
+                                          winrt::com_ptr<winrt::Dora::implementation::FileItem> const& item)
+    {
+        // Folders keep Dora's glyph; cloud files that are not on this device are never touched
+        // (a thumbnail would download them); places (drives, Recycle Bin) have no file to show.
+        constexpr std::uint32_t offline = 0x1000;
+        if (entry.is_directory() || entry.tag != 0 || entry.is_online_only() || (entry.attributes & offline)) return;
+        std::wstring full = m_folder;
+        if (!full.empty() && full.back() != L'\\') full += L'\\';
+        full += entry.name;
+        const std::wstring key = std::to_wstring(m_thumbSize) + L"|" + std::to_wstring(entry.last_write) + L"|" + full;
+        if (auto it = m_thumbs.find(key); it != m_thumbs.end())
+        {
+            item->SetThumbnail(it->second);
+            return;
+        }
+        winrt::weak_ref<winrt::Dora::implementation::FileItem> weak_item{ item };
+        auto weak_self = get_weak();
+        auto dispatcher = m_dispatcher;
+        ::dora::app::ThumbnailHost::Instance().Request(
+            full, m_thumbSize, m_thumbGeneration,
+            [weak_item, weak_self, dispatcher, key](std::vector<std::uint8_t> pixels, std::uint32_t width, std::uint32_t height) {
+                if (pixels.empty()) return;
+                dispatcher.TryEnqueue([weak_item, weak_self, key, pixels = std::move(pixels), width, height]() {
+                    auto self = weak_self.get();
+                    if (!self) return;
+                    Microsoft::UI::Xaml::Media::Imaging::WriteableBitmap bitmap(static_cast<std::int32_t>(width),
+                                                                                static_cast<std::int32_t>(height));
+                    std::memcpy(bitmap.PixelBuffer().data(), pixels.data(), pixels.size());
+                    bitmap.Invalidate();
+                    if (self->m_thumbs.size() > 600) self->m_thumbs.clear(); // bounded: recent ones only
+                    self->m_thumbs.insert_or_assign(key, bitmap);
+                    if (auto strong = weak_item.get()) strong->SetThumbnail(bitmap);
+                });
+            });
     }
 }

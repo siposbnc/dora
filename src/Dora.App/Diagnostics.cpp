@@ -93,6 +93,12 @@ namespace dora::app::diag
                           TraceLoggingUInt32(::GetCurrentProcessId(), "ProcessId"));
     }
 
+    void Reinstall()
+    {
+        auto previous = ::SetUnhandledExceptionFilter(on_unhandled);
+        if (previous != on_unhandled) g_previousFilter = previous;
+    }
+
     void WriteDump(std::wstring const& reason)
     {
         TraceLoggingWrite(g_doraProvider, "Unhandled", TraceLoggingLevel(WINEVENT_LEVEL_ERROR),

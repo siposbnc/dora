@@ -93,6 +93,13 @@ namespace winrt::Dora::implementation
         if (entry.tag != 0 && name.size() == 2 && name[1] == L':') m_glyph = L"\uEDA2"; // a drive in This PC
     }
 
+    void FileItem::SetThumbnail(Microsoft::UI::Xaml::Media::ImageSource const& source)
+    {
+        m_thumbnail = source;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Thumbnail" });
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ShowTileGlyph" });
+    }
+
     void FileItem::SetChecked(bool checked)
     {
         if (m_checked == checked) return;

@@ -13,6 +13,10 @@ namespace dora::app::diag
     // Call once, first thing at start-up.
     void Install();
 
+    // Puts Dora's crash handler back in front: frameworks that start later (XAML) install their
+    // own filter, which would otherwise hide crashes from us. Call once the window is up.
+    void Reinstall();
+
     // A dump of the process as it is now (e.g. from XAML's UnhandledException, which ends in a
     // fail-fast that no exception filter sees). `reason` goes into the ETW log.
     void WriteDump(std::wstring const& reason);

@@ -231,6 +231,26 @@ namespace winrt::Dora::implementation
         LoadSettings();
         ApplyTheme();
         ApplyColumns();
+        m_detailsTemplate = FileList().ItemTemplate();
+        m_detailsStyle = FileList().ItemContainerStyle();
+        ApplyView();
+        {
+            // Views like Explorer: Ctrl+Shift+2/3/4 = large/medium/small icons, Ctrl+Shift+6 = details.
+            using Windows::System::VirtualKey;
+            const std::pair<VirtualKey, std::int32_t> views[]{
+                { VirtualKey::Number2, 3 }, { VirtualKey::Number3, 2 }, { VirtualKey::Number4, 1 }, { VirtualKey::Number6, 0 } };
+            for (auto const& [key, mode] : views)
+            {
+                Input::KeyboardAccelerator accelerator;
+                accelerator.Key(key);
+                accelerator.Modifiers(Windows::System::VirtualKeyModifiers::Control | Windows::System::VirtualKeyModifiers::Shift);
+                accelerator.Invoked([this, mode](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
+                    SetViewMode(mode);
+                    args.Handled(true);
+                });
+                Root().KeyboardAccelerators().Append(accelerator);
+            }
+        }
         {
             // Choose columns: right-click the column labels, or ... > Columns.
             MenuFlyout header_menu;
@@ -1565,6 +1585,7 @@ namespace winrt::Dora::implementation
     std::int32_t MainWindow::FirstVisibleIndex()
     {
         if (auto panel = FileList().ItemsPanelRoot().try_as<ItemsStackPanel>()) return panel.FirstVisibleIndex();
+        if (auto grid = FileList().ItemsPanelRoot().try_as<ItemsWrapGrid>()) return grid.FirstVisibleIndex();
         return 0;
     }
 
@@ -1757,7 +1778,9 @@ namespace winrt::Dora::implementation
         case Windows::System::VirtualKey::Left:
         case Windows::System::VirtualKey::Right:
         {
-            // Plain arrows only: Alt/Ctrl/Shift+arrow keep their own meanings.
+            // Plain arrows only: Alt/Ctrl/Shift+arrow keep their own meanings. In icon views the
+            // arrows move between tiles (Backspace / Alt+Up go up).
+            if (m_viewMode != 0) break;
             if (::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0) break;
             if (args.Key() == Windows::System::VirtualKey::Left)
             {
@@ -2716,6 +2739,28 @@ namespace winrt::Dora::implementation
         // Rows it touches.
         const auto count = static_cast<std::int32_t>(m_source->Size());
         if (count == 0) return;
+        if (const auto layout = Layout(); layout.tiles)
+        {
+            // Icon views: the block of tiles under the rectangle (rows r0..r1, columns c0..c1).
+            const auto r0 = static_cast<std::int32_t>(std::max(0.0, top_content - layout.origin_y) / layout.height);
+            const auto r1 = static_cast<std::int32_t>(std::max(0.0, bottom_content - layout.origin_y) / layout.height);
+            const auto c0 = std::clamp(static_cast<std::int32_t>(std::max(0.0, left - layout.origin_x) / layout.width), 0, layout.columns - 1);
+            const auto c1 = std::clamp(static_cast<std::int32_t>(std::max(0.0, right - layout.origin_x) / layout.width), 0, layout.columns - 1);
+            const std::pair<std::int32_t, std::int32_t> key{ r0 * 4096 + c0, r1 * 4096 + c1 };
+            if (key == m_marqueeRange) return;
+            m_marqueeRange = key;
+            FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
+            for (auto const& [a, b] : m_marqueeBase)
+                FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
+            for (auto r = r0; r <= r1; ++r)
+            {
+                const auto first_index = r * layout.columns + c0;
+                if (first_index >= count) break;
+                const auto last_index = std::min(r * layout.columns + c1, count - 1);
+                FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first_index, static_cast<std::uint32_t>(last_index - first_index + 1) });
+            }
+            return;
+        }
         std::int32_t first = static_cast<std::int32_t>(top_content / row_height);
         std::int32_t last = static_cast<std::int32_t>(bottom_content / row_height);
         first = std::clamp(first, 0, count - 1);
@@ -2742,9 +2787,15 @@ namespace winrt::Dora::implementation
     std::int32_t MainWindow::RowAt(Windows::Foundation::Point list_point)
     {
         auto scroller = ListScroller();
-        const double y = list_point.Y + (scroller ? scroller.VerticalOffset() : 0.0);
-        const auto index = static_cast<std::int32_t>(y / row_height);
-        return y >= 0 && index < static_cast<std::int32_t>(m_source->Size()) ? index : -1;
+        const auto layout = Layout();
+        const double y = list_point.Y + (scroller ? scroller.VerticalOffset() : 0.0) - layout.origin_y;
+        const double x = list_point.X - layout.origin_x;
+        if (y < 0 || (layout.tiles && x < 0)) return -1;
+        const auto row = static_cast<std::int32_t>(y / layout.height);
+        const auto column = layout.tiles ? static_cast<std::int32_t>(x / layout.width) : 0;
+        if (column >= layout.columns) return -1;
+        const auto index = row * layout.columns + column;
+        return index < static_cast<std::int32_t>(m_source->Size()) ? index : -1;
     }
 
     void MainWindow::SetPressedRowLifted(bool lifted)
@@ -3228,10 +3279,20 @@ namespace winrt::Dora::implementation
         }
         else
         {
-            Canvas::SetLeft(highlight, 12);
-            Canvas::SetTop(highlight, row * row_height - offset);
-            highlight.Width(std::max(0.0, width - 24));
-            highlight.Height(row_height);
+            if (const auto layout = Layout(); layout.tiles)
+            {
+                Canvas::SetLeft(highlight, layout.origin_x + (row % layout.columns) * layout.width + 3);
+                Canvas::SetTop(highlight, layout.origin_y + (row / layout.columns) * layout.height - offset + 3);
+                highlight.Width(layout.width - 6);
+                highlight.Height(layout.height - 6);
+            }
+            else
+            {
+                Canvas::SetLeft(highlight, 12);
+                Canvas::SetTop(highlight, row * row_height - offset);
+                highlight.Width(std::max(0.0, width - 24));
+                highlight.Height(row_height);
+            }
         }
         // Copy: dashed outline (the dragged image also shows a +). Move: solid.
         Media::DoubleCollection dashes;
@@ -3455,6 +3516,7 @@ namespace winrt::Dora::implementation
             };
             m_theme = std::clamp(read_int(L"theme", 0), 0, 2);
             m_columns = read_int(L"columns", column_type);
+            m_viewMode = std::clamp(read_int(L"view", 0), 0, 3);
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
@@ -3478,6 +3540,7 @@ namespace winrt::Dora::implementation
             values.Insert(L"mica", box_value(m_mica));
             values.Insert(L"theme", box_value(m_theme));
             values.Insert(L"columns", box_value(m_columns));
+            values.Insert(L"view", box_value(m_viewMode));
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
@@ -3512,9 +3575,21 @@ namespace winrt::Dora::implementation
             auto scroller = self->ListScroller();
             const double offset = scroller ? scroller.VerticalOffset() : 0.0;
             auto box = self->RenameBox();
-            Canvas::SetLeft(box, 64);
-            Canvas::SetTop(box, index * row_height - offset + 2);
-            box.Width(std::max(160.0, self->FileList().ActualWidth() - 64 - 300));
+            if (const auto layout = self->Layout(); layout.tiles)
+            {
+                // Over the tile's name.
+                const double tile_left = layout.origin_x + (index % layout.columns) * layout.width;
+                const double tile_top = layout.origin_y + (index / layout.columns) * layout.height - offset;
+                Canvas::SetLeft(box, tile_left - 10);
+                Canvas::SetTop(box, tile_top + layout.height - 40);
+                box.Width(layout.width + 20);
+            }
+            else
+            {
+                Canvas::SetLeft(box, 64);
+                Canvas::SetTop(box, index * row_height - offset + 2);
+                box.Width(std::max(160.0, self->FileList().ActualWidth() - 64 - 300));
+            }
             box.Text(name);
             box.Visibility(Visibility::Visible);
             box.Focus(FocusState::Programmatic);
@@ -3978,9 +4053,9 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnContainerContentChanging(ListViewBase const&, ContainerContentChangingEventArgs const& args)
     {
-        if (args.InRecycleQueue()) return;
+        if (args.InRecycleQueue() || m_viewMode != 0) return; // columns exist in the details view only
         auto grid = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
-        if (!grid) return;
+        if (!grid || grid.ColumnDefinitions().Size() < 7) return;
         if (auto tag = grid.Tag(); tag && unbox_value<std::uint32_t>(tag) == m_columnsVersion) return; // already current
         for (auto const& col : optional_columns)
         {
@@ -4020,5 +4095,92 @@ namespace winrt::Dora::implementation
             m_columnToggles.push_back({ item, bit });
             items.Append(item);
         }
+    }
+
+    // ---- views: details and icons ----------------------------------------------------------------
+
+    namespace
+    {
+        struct TileSize
+        {
+            double width, height;   // the tile (ItemsWrapGrid item size, see the XAML)
+            std::uint32_t picture;  // thumbnail edge asked for, in view pixels
+        };
+        constexpr TileSize tile_sizes[]{
+            { 0, 0, 0 },        // details
+            { 100, 112, 64 },   // small icons
+            { 132, 150, 96 },   // medium icons
+            { 188, 212, 160 },  // large icons
+        };
+    }
+
+    MainWindow::ItemLayout MainWindow::Layout()
+    {
+        ItemLayout layout{ FileList().ActualWidth(), row_height, 0, 0, 1, false };
+        if (m_viewMode <= 0 || m_viewMode > 3) return layout;
+        layout.tiles = true;
+        layout.width = tile_sizes[m_viewMode].width;
+        layout.height = tile_sizes[m_viewMode].height;
+        if (auto panel = FileList().ItemsPanelRoot())
+        {
+            auto scroller = ListScroller();
+            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+            const auto origin = panel.TransformToVisual(FileList()).TransformPoint({ 0, 0 });
+            layout.origin_x = origin.X;
+            layout.origin_y = origin.Y + offset; // content coordinates, like the marquee's
+            layout.columns = std::max(1, static_cast<std::int32_t>(panel.ActualWidth() / layout.width));
+        }
+        return layout;
+    }
+
+    void MainWindow::ApplyView()
+    {
+        auto resources = Root().Resources();
+        if (m_viewMode == 0)
+        {
+            FileList().ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
+            FileList().ItemContainerStyle(m_detailsStyle);
+            FileList().ItemTemplate(m_detailsTemplate);
+            ColumnHeader().Visibility(Visibility::Visible);
+            m_source->SetThumbnailSize(0);
+        }
+        else
+        {
+            wchar_t const* panels[]{ L"", L"SmallTilesPanel", L"MediumTilesPanel", L"LargeTilesPanel" };
+            FileList().ItemsPanel(resources.Lookup(box_value(panels[m_viewMode])).as<ItemsPanelTemplate>());
+            FileList().ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
+            FileList().ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
+            ColumnHeader().Visibility(Visibility::Collapsed); // sort from ... > Sort by
+            const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
+            m_source->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
+        }
+        m_scroller = nullptr; // the list's scroll viewer is found again for the new panel
+        ViewDetailsItem().IsChecked(m_viewMode == 0);
+        ViewSmallItem().IsChecked(m_viewMode == 1);
+        ViewMediumItem().IsChecked(m_viewMode == 2);
+        ViewLargeItem().IsChecked(m_viewMode == 3);
+        if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
+        UpdateCounts();
+    }
+
+    void MainWindow::SetViewMode(std::int32_t mode)
+    {
+        mode = std::clamp(mode, 0, 3);
+        if (mode == m_viewMode) return;
+        m_viewMode = mode;
+        SaveSettings();
+        ApplyView();
+        FocusList();
+    }
+
+    void MainWindow::OnViewModeClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        SetViewMode(std::stoi(std::wstring{ unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) }));
+    }
+
+    void MainWindow::OnSortMenuClick(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        const auto key = std::stoi(std::wstring{ unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) });
+        SetSort(static_cast<core::SortKey>(key));
     }
 }

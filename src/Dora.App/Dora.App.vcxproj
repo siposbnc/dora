@@ -105,6 +105,7 @@
     <ClInclude Include="ShellOps.h" />
     <ClInclude Include="Places.h" />
     <ClInclude Include="Diagnostics.h" />
+    <ClInclude Include="ThumbnailHost.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -129,6 +130,7 @@
     <ClCompile Include="ShellOps.cpp" />
     <ClCompile Include="Places.cpp" />
     <ClCompile Include="Diagnostics.cpp" />
+    <ClCompile Include="ThumbnailHost.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -162,6 +164,17 @@
     <ProjectReference Include="..\Dora.Core\Dora.Core.vcxproj">
       <Project>{6C1B3D2A-4E7F-4B8A-9C10-2D3E4F5A6B01}</Project>
     </ProjectReference>
+    <!-- Thumbnail host: built first, shipped next to Dora.App.exe in the package. -->
+    <ProjectReference Include="..\Dora.ShellHost\Dora.ShellHost.vcxproj">
+      <Project>{6C1B3D2A-4E7F-4B8A-9C10-2D3E4F5A6B04}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)..\..\bin\$(Platform)\$(Configuration)\Dora.ShellHost\Dora.ShellHost.exe">
+      <DeploymentContent>true</DeploymentContent>
+      <Link>Dora.ShellHost.exe</Link>
+    </None>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

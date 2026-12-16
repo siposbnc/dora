@@ -23,6 +23,9 @@ namespace winrt::Dora::implementation
         hstring ExtensionText() const { return m_extensionText; }
         hstring Attributes() const { return m_attributes; }
         hstring SyncGlyph() const { return m_syncGlyph; }
+        Microsoft::UI::Xaml::Media::ImageSource Thumbnail() const { return m_thumbnail; }
+        bool ShowTileGlyph() const { return !m_thumbnail; }
+        void SetThumbnail(Microsoft::UI::Xaml::Media::ImageSource const& source);
         hstring Glyph() const { return m_glyph; }
         Microsoft::UI::Xaml::Media::Brush IconBrush() const { return m_iconBrush; }
         Microsoft::UI::Xaml::Media::ImageSource Icon() const { return m_icon; }
@@ -56,6 +59,7 @@ namespace winrt::Dora::implementation
         hstring m_extensionText;
         hstring m_attributes;
         hstring m_syncGlyph;
+        Microsoft::UI::Xaml::Media::ImageSource m_thumbnail{ nullptr };
         hstring m_glyph;
         Microsoft::UI::Xaml::Media::Brush m_iconBrush{ nullptr };
         Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };

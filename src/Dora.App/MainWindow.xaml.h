@@ -108,6 +108,8 @@ namespace winrt::Dora::implementation
         void OnAttributesHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const&,
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
+        void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSortMenuClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSettingsClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -268,6 +270,17 @@ namespace winrt::Dora::implementation
         void SaveSettings();
         void ApplyTheme();
         void ApplyColumns();
+        void ApplyView();
+        void SetViewMode(std::int32_t mode);
+        // Where items are, in the list's content coordinates (x from the list's left edge, y from
+        // the top of the scrolled content). Details: one column of fixed-height rows.
+        struct ItemLayout
+        {
+            double width, height, origin_x, origin_y;
+            std::int32_t columns;
+            bool tiles;
+        };
+        ItemLayout Layout();
         void BuildColumnsMenu(Windows::Foundation::Collections::IVector<Microsoft::UI::Xaml::Controls::MenuFlyoutItemBase> const& items);
         void ApplyViewOptions(bool hidden, bool system, bool extensions);
         std::wstring StartLocation() const;
@@ -286,6 +299,9 @@ namespace winrt::Dora::implementation
         std::int32_t m_columns = column_type; // optional columns shown: 1 created, 2 type, 4 extension, 8 attributes
         std::uint32_t m_columnsVersion = 0;
         std::vector<std::pair<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem, std::int32_t>> m_columnToggles;
+        std::int32_t m_viewMode = 0;      // 0 details, 1 small, 2 medium, 3 large icons
+        Microsoft::UI::Xaml::DataTemplate m_detailsTemplate{ nullptr };
+        Microsoft::UI::Xaml::Style m_detailsStyle{ nullptr };
         std::int32_t m_theme = 0;         // 0 = same as Windows, 1 = light, 2 = dark
         bool m_mica = true;               // translucent window background
         std::int32_t m_startMode = 0;     // 0 = last session's tabs, 1 = Home, 2 = This PC, 3 = m_startFolder

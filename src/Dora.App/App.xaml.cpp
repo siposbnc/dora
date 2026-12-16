@@ -31,5 +31,6 @@ namespace winrt::Dora::implementation
     {
         m_window = make<MainWindow>();
         m_window.Activate();
+        ::dora::app::diag::Reinstall(); // after XAML has set up its own handlers
     }
 }

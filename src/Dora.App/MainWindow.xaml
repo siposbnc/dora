@@ -8,6 +8,62 @@
 
     <Grid x:Name="Root" Background="{StaticResource DoraWindowBrush}"
           KeyboardAcceleratorPlacementMode="Hidden">
+        <Grid.Resources>
+            <ItemsPanelTemplate x:Key="DetailsPanel">
+                <ItemsStackPanel />
+            </ItemsPanelTemplate>
+            <!-- Icon views: same list control, tiles instead of rows (see MainWindow::ApplyView). -->
+            <ItemsPanelTemplate x:Key="SmallTilesPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="100" ItemHeight="112" />
+            </ItemsPanelTemplate>
+            <ItemsPanelTemplate x:Key="MediumTilesPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="132" ItemHeight="150" />
+            </ItemsPanelTemplate>
+            <ItemsPanelTemplate x:Key="LargeTilesPanel">
+                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="188" ItemHeight="212" />
+            </ItemsPanelTemplate>
+            <Style x:Key="TileItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="Margin" Value="3" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            </Style>
+            <DataTemplate x:Key="TileTemplate" x:DataType="local:FileItem">
+                <Grid Padding="8,10,8,6" RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.RowSpan="2" Margin="-8,-10,-8,-6" CornerRadius="10" BorderThickness="1"
+                            BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False"
+                            Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
+                    <!-- Glyph until the thumbnail (or the file's own icon, from Dora.ShellHost) arrives. -->
+                    <Viewbox Margin="10" Visibility="{x:Bind ShowTileGlyph, Mode=OneWay}">
+                        <FontIcon Glyph="{x:Bind Glyph}" Foreground="{x:Bind IconBrush}" />
+                    </Viewbox>
+                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" />
+                    <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick" HorizontalAlignment="Left"
+                            VerticalAlignment="Top" Margin="-4,-6,0,0"
+                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
+                            IsTabStop="False" AutomationProperties.Name="Remove from selection">
+                        <Button.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.15" />
+                        </Button.OpacityTransition>
+                        <Border Width="16" Height="16" CornerRadius="5" Background="{StaticResource DoraAccentBrush}">
+                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
+                        </Border>
+                    </Button>
+                    <TextBlock Grid.Row="1" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraTextBrush}">
+                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
+                    </TextBlock>
+                </Grid>
+            </DataTemplate>
+        </Grid.Resources>
+
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
@@ -210,6 +266,20 @@
                             <FontIcon Glyph="&#xE712;" FontSize="14" />
                             <Button.Flyout>
                                 <MenuFlyout x:Name="ViewMenu" Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutSubItem Text="View">
+                                        <RadioMenuFlyoutItem x:Name="ViewDetailsItem" Text="Details" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+6" Click="OnViewModeClick" Tag="0" />
+                                        <RadioMenuFlyoutItem x:Name="ViewSmallItem" Text="Small icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+4" Click="OnViewModeClick" Tag="1" />
+                                        <RadioMenuFlyoutItem x:Name="ViewMediumItem" Text="Medium icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
+                                        <RadioMenuFlyoutItem x:Name="ViewLargeItem" Text="Large icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+2" Click="OnViewModeClick" Tag="3" />
+                                    </MenuFlyoutSubItem>
+                                    <MenuFlyoutSubItem Text="Sort by">
+                                        <MenuFlyoutItem Text="Name" Click="OnSortMenuClick" Tag="0" />
+                                        <MenuFlyoutItem Text="Date modified" Click="OnSortMenuClick" Tag="1" />
+                                        <MenuFlyoutItem Text="Type" Click="OnSortMenuClick" Tag="3" />
+                                        <MenuFlyoutItem Text="Size" Click="OnSortMenuClick" Tag="2" />
+                                        <MenuFlyoutItem Text="Date created" Click="OnSortMenuClick" Tag="4" />
+                                    </MenuFlyoutSubItem>
+                                    <MenuFlyoutSeparator />
                                     <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
