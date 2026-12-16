@@ -106,8 +106,9 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Minimal settings page: start location, view toggles, theme
 - [L] Configurable Backspace behaviour (up / back)
 - [M] ◐ MSIX package, self-signed, auto-update via a local `.appinstaller` — built and signed
-  (`tools/package.ps1`, contents checked); **install + update not verified yet**: it needs the
-  certificate trusted machine-wide (admin), which is your call (steps in docs/building.md)
+  (`tools/package.ps1`); the package's own files were registered and run (Dora + thumbnail host,
+  thumbnails working). **Signed install + auto-update not done**: it needs Windows to trust the
+  certificate, a trust change that needs your OK (blocked for me). Steps in docs/building.md.
 
 ## Status (2026-12-16)
 

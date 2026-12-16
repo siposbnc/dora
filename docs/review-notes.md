@@ -89,6 +89,11 @@ machine-wide trust decision for you to make. After that, double-click `dist\Dora
 Running package.ps1 again publishes an update, which Windows installs the next time Dora starts.
 Remove the dev registration first: `Get-AppxPackage Dora.FileManager | Remove-AppxPackage`.
 
+Checked so far without changing any trust settings: the files inside the package register and run
+(Dora and Dora.ShellHost both started from the unpacked package; icon view showed thumbnails).
+Still open: the signed install and the automatic update. Once the certificate is trusted, tell me
+and I will publish 0.1.3.0 and confirm the update arrives on the next start.
+
 ## Diagnostics
 
 - Crash dumps go to `%LOCALAPPDATA%\Packages\Dora.FileManager_*\LocalState\crashes` (newest 5
