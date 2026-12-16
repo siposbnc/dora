@@ -120,22 +120,34 @@
             <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
                 <Setter Property="CornerRadius" Value="7" />
                 <Setter Property="Padding" Value="11,6,11,7" />
-                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <!-- Keyboard focus: the same 1 px outline as the list's keyboard cursor. -->
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+                <Setter Property="FocusVisualMargin" Value="4,2,4,2" />
             </Style>
             <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource DefaultToggleMenuFlyoutItemStyle}">
                 <Setter Property="CornerRadius" Value="7" />
                 <Setter Property="Padding" Value="11,6,11,7" />
-                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <!-- Keyboard focus: the same 1 px outline as the list's keyboard cursor. -->
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+                <Setter Property="FocusVisualMargin" Value="4,2,4,2" />
             </Style>
             <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource DefaultMenuFlyoutSubItemStyle}">
                 <Setter Property="CornerRadius" Value="7" />
                 <Setter Property="Padding" Value="11,6,11,7" />
-                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <!-- Keyboard focus: the same 1 px outline as the list's keyboard cursor. -->
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+                <Setter Property="FocusVisualMargin" Value="4,2,4,2" />
             </Style>
             <Style TargetType="muxc:RadioMenuFlyoutItem" BasedOn="{StaticResource DefaultRadioMenuFlyoutItemStyle}">
                 <Setter Property="CornerRadius" Value="7" />
                 <Setter Property="Padding" Value="11,6,11,7" />
-                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <!-- Keyboard focus: the same 1 px outline as the list's keyboard cursor. -->
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+                <Setter Property="FocusVisualMargin" Value="4,2,4,2" />
             </Style>
             <Style TargetType="MenuFlyoutSeparator">
                 <Setter Property="Padding" Value="12,3,12,3" />
@@ -179,7 +191,6 @@
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Padding" Value="16,0,16,1" />
                 <Setter Property="CornerRadius" Value="9" />
-                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="FocusVisualPrimaryThickness" Value="1" />
                 <Setter Property="FocusVisualSecondaryThickness" Value="0" />
@@ -188,7 +199,6 @@
                 <Setter Property="Height" Value="32" />
                 <Setter Property="Padding" Value="16,0,16,1" />
                 <Setter Property="CornerRadius" Value="9" />
-                <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="HorizontalAlignment" Value="Stretch" />
                 <Setter Property="FocusVisualPrimaryThickness" Value="1" />
                 <Setter Property="FocusVisualSecondaryThickness" Value="0" />

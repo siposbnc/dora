@@ -1,3 +1,38 @@
+# Notes for review: unified design and logo (2026-12-16, afternoon)
+
+What you asked: use Claude Design for UI choices, make menus, dropdowns and Settings match the
+main window, and give Dora a logo that doesn't reference Dora the Explorer.
+
+- **Design system** in Claude Design: https://claude.ai/artifact/1X1T77XtnqwUgRbLCctrDi (private
+  to you). Colour tokens for dark and light, type, corners, shadows, eight components with
+  guidelines and previews, and the logo. docs/design.md says how the app applies it.
+- **Menus**: every Dora menu (right-click on files and on empty space, tabs, pins, sidebar places,
+  column labels, the + and ... buttons, all submenus) now uses Dora's own solid surface instead of
+  Windows' grey acrylic: 12 px corners, thin border, muted icons, faint shortcuts, violet ticks.
+  Keyboard focus in menus is a thin grey outline (the old thick white box is gone).
+- **Settings**: Dora's card, section labels like PINNED/DRIVES, violet check boxes and radio
+  buttons, violet Save button, flat footer.
+- **Also matched**: tooltips, the address box's suggestion list, text fields (violet edge while
+  typing, no underline), the search box (violet edge while focused), the Subfolders chip (violet
+  when on).
+- **Logo**: a folder whose front panel is a capital D, in two violets. It's in the title bar and is
+  the app icon in every Windows size (taskbar, Start, Alt+Tab, splash). Files: assets/logo.
+  `python tools/make-icons.py` regenerates the PNGs.
+- The package version is now 0.1.3.0 (the new icons needed a re-registration; removing the
+  package would have wiped your settings).
+
+Tested on screen (with your OK): all of the above, in dark and in light. Your theme setting is
+back on "Same as Windows".
+
+**Please check**
+- Hover the + and ... buttons after switching theme in Settings: until Dora restarts, the hover
+  colour can stay from the previous theme. A fresh start is correct. I haven't found the cause yet.
+- The classic Windows menu (Classic context menu, or Shift+right-click) is still Windows' own; it
+  only follows dark/light. That can't be restyled without rebuilding it ourselves.
+- Do you like the mark? If not, tell me what to change and I'll do another round in Claude Design.
+
+---
+
 # Notes for review (2026-12-16)
 
 All items from `docs/feedback.md` are done and moved to its "To be reviewed" section. After that I
