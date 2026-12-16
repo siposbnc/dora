@@ -101,6 +101,7 @@ namespace winrt::Dora::implementation
         void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnViewOptionClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSettingsClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPathTextChanged(Microsoft::UI::Xaml::Controls::AutoSuggestBox const&, Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
@@ -257,6 +258,10 @@ namespace winrt::Dora::implementation
         void EndSearch();
         void LoadSettings();
         void SaveSettings();
+        void ApplyTheme();
+        void ApplyViewOptions(bool hidden, bool system, bool extensions);
+        std::wstring StartLocation() const;
+        fire_and_forget OpenSettings();
         fire_and_forget SuggestPathsAsync(std::wstring text, bool navigate_to_best);
         void ShowPathBox();
         void HidePathBox();
@@ -267,6 +272,10 @@ namespace winrt::Dora::implementation
         bool m_showHidden = false;      // view options (saved in LocalSettings)
         bool m_showSystem = false;
         bool m_showExtensions = true;
+        std::int32_t m_theme = 0;         // 0 = same as Windows, 1 = light, 2 = dark
+        bool m_mica = true;               // translucent window background
+        std::int32_t m_startMode = 0;     // 0 = last session's tabs, 1 = Home, 2 = This PC, 3 = m_startFolder
+        std::wstring m_startFolder;
         std::vector<std::wstring> m_pins;  // pinned folders, in sidebar order (saved in LocalSettings)
         std::int32_t m_renameIndex = -1;  // inline rename in progress
         bool m_quietCursor = false;       // list focused by a click: hide the keyboard outline until a key moves it

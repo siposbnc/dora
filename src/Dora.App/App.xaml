@@ -10,7 +10,8 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Dora palette (dark). See the design canvas linked in README. -->
+            <!-- Dora palette. These are the dark values; MainWindow::ApplyTheme recolours the same brushes
+                 for light/dark at run time, so everything using them follows. -->
             <SolidColorBrush x:Key="DoraWindowBrush" Color="#141416" />
             <SolidColorBrush x:Key="DoraSurfaceBrush" Color="#1B1B1F" />
             <SolidColorBrush x:Key="DoraRaisedBrush" Color="#232328" />
@@ -24,6 +25,21 @@
             <SolidColorBrush x:Key="DoraFolderBrush" Color="#B8ADFF" />
             <SolidColorBrush x:Key="DoraSelectionBrush" Color="#322F47" />
             <SolidColorBrush x:Key="DoraSelectionHoverBrush" Color="#38354F" />
+            <SolidColorBrush x:Key="DoraTabHoverBrush" Color="#1A1A1D" />
+            <SolidColorBrush x:Key="DoraPressedBrush" Color="#26262B" />
+            <SolidColorBrush x:Key="DoraPressedStrongBrush" Color="#2C2C32" />
+            <SolidColorBrush x:Key="DoraDisabledBrush" Color="#5E5E66" />
+            <SolidColorBrush x:Key="DoraOutlineBrush" Color="#55555F" />
+            <SolidColorBrush x:Key="DoraGhost1Brush" Color="#26262C" />
+            <SolidColorBrush x:Key="DoraGhost2Brush" Color="#2A2A31" />
+            <SolidColorBrush x:Key="DoraGhost3Brush" Color="#2F2F37" />
+            <SolidColorBrush x:Key="DoraGhostBorderBrush" Color="#3A3A42" />
+            <SolidColorBrush x:Key="DoraGhostBorderStrongBrush" Color="#45454E" />
+            <SolidColorBrush x:Key="DoraAccentFillBrush" Color="#1F9D8CFF" />
+            <SolidColorBrush x:Key="DoraAccentFillStrongBrush" Color="#269D8CFF" />
+            <SolidColorBrush x:Key="DoraTrackBrush" Color="#2A2A30" />
+            <SolidColorBrush x:Key="DoraCloseHoverBrush" Color="#2A2A31" />
+            <SolidColorBrush x:Key="DoraWarnBrush" Color="#F2A65A" />
             <FontFamily x:Key="DoraFont">Segoe UI Variable Text, Segoe UI</FontFamily>
 
             <!-- The small checkmark at the start of rows in a multi-selection. -->

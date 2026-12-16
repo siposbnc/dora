@@ -65,24 +65,6 @@ namespace dora::app
         // Classic Win32 menus only follow dark mode through uxtheme's (undocumented, but stable
         // since Windows 10 1903 and used by Explorer itself) SetPreferredAppMode. Looked up by
         // ordinal and skipped if missing, so the worst case is a light menu.
-        void use_dark_menus_once()
-        {
-            static const bool done = [] {
-                enum class PreferredAppMode { Default, AllowDark, ForceDark, ForceLight, Max };
-                using SetPreferredAppMode = PreferredAppMode(WINAPI*)(PreferredAppMode);
-                using FlushMenuThemes = void(WINAPI*)();
-                if (HMODULE uxtheme = ::LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
-                {
-                    auto set_mode = reinterpret_cast<SetPreferredAppMode>(::GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)));
-                    auto flush = reinterpret_cast<FlushMenuThemes>(::GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)));
-                    if (set_mode) set_mode(PreferredAppMode::ForceDark); // Dora's UI is dark
-                    if (flush) flush();
-                }
-                return true;
-            }();
-            (void)done;
-        }
-
         std::wstring join(std::wstring const& dir, std::wstring const& name)
         {
             return (!dir.empty() && dir.back() == L'\\') ? dir + name : dir + L"\\" + name;
@@ -96,7 +78,6 @@ namespace dora::app
                                    std::wstring const& directory, std::wstring const& folder_target)
         {
             ShellMenuResult result;
-            use_dark_menus_once();
             HMENU popup = ::CreatePopupMenu();
             if (!popup) return result;
             UINT flags = CMF_NORMAL;
@@ -204,5 +185,20 @@ namespace dora::app
         if (FAILED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(menu.put())))) return {};
         const std::wstring target = ids.size() == 1 && targets.size() == 1 ? targets.front() : std::wstring{};
         return track_menu(owner, menu.get(), screen_point, extended, {}, target);
+    }
+
+    void SetMenuTheme(bool dark)
+    {
+        // Undocumented but stable uxtheme exports (ordinals 135/136, Windows 10 1903+; Explorer uses
+        // them too). Looked up by ordinal and skipped if missing: the worst case is a light menu.
+        enum class PreferredAppMode { Default, AllowDark, ForceDark, ForceLight, Max };
+        using SetPreferredAppMode = PreferredAppMode(WINAPI*)(PreferredAppMode);
+        using FlushMenuThemes = void(WINAPI*)();
+        static HMODULE uxtheme = ::LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!uxtheme) return;
+        auto set_mode = reinterpret_cast<SetPreferredAppMode>(::GetProcAddress(uxtheme, MAKEINTRESOURCEA(135)));
+        auto flush = reinterpret_cast<FlushMenuThemes>(::GetProcAddress(uxtheme, MAKEINTRESOURCEA(136)));
+        if (set_mode) set_mode(dark ? PreferredAppMode::ForceDark : PreferredAppMode::ForceLight);
+        if (flush) flush();
     }
 }

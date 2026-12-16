@@ -26,6 +26,9 @@ namespace dora::app
     ShellMenuResult ShowShellMenu(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names,
                                   POINT screen_point, bool extended, bool single_folder);
 
+    // Classic (Win32) menus follow Dora's theme: dark or light.
+    void SetMenuTheme(bool dark);
+
     // Same, for items given by absolute shell ID lists (Recycle Bin items, drives, computers).
     // `targets` are where "Open" on each goes in Dora (empty = let Windows open it).
     ShellMenuResult ShowShellMenuForIds(HWND owner, std::vector<std::vector<std::uint8_t>> const& ids,

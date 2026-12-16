@@ -200,6 +200,18 @@ namespace winrt::Dora::implementation
         FileList().ItemsSource(m_source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
         LoadSettings();
+        ApplyTheme();
+        Root().ActualThemeChanged([this](auto&&, auto&&) { ApplyTheme(); }); // Windows switched light/dark
+        {
+            Input::KeyboardAccelerator settings;
+            settings.Key(static_cast<Windows::System::VirtualKey>(188)); // ","
+            settings.Modifiers(Windows::System::VirtualKeyModifiers::Control);
+            settings.Invoked([this](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
+                OpenSettings();
+                args.Handled(true);
+            });
+            Root().KeyboardAccelerators().Append(settings);
+        }
         BuildPlaces();
         PinDropZone().DragEnter([this](IInspectable const&, DragEventArgs const& args) { FetchDragSources(args.DataView()); });
         LoadDrivesAsync();
@@ -273,8 +285,8 @@ namespace winrt::Dora::implementation
 
         // Scripted timing runs must not read or change the person's session.
         m_useSession = !m_exitAfterLoad && !m_sessionFile.empty();
-        if (m_useSession) RestoreSession(start);
-        else AddTab(start.empty() ? known_folder(FOLDERID_Profile) : start, m_startSort, true);
+        if (m_useSession && m_startMode == 0) RestoreSession(start);
+        else AddTab(start.empty() ? StartLocation() : start, m_startSort, true);
     }
 
     void MainWindow::ConfigureWindow()
@@ -286,10 +298,6 @@ namespace winrt::Dora::implementation
         title_bar.PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
         title_bar.ButtonBackgroundColor(Microsoft::UI::Colors::Transparent());
         title_bar.ButtonInactiveBackgroundColor(Microsoft::UI::Colors::Transparent());
-        title_bar.ButtonForegroundColor(Microsoft::UI::ColorHelper::FromArgb(255, 0x9C, 0x9C, 0xA6));
-        title_bar.ButtonHoverBackgroundColor(Microsoft::UI::ColorHelper::FromArgb(255, 0x26, 0x26, 0x2B));
-        title_bar.ButtonHoverForegroundColor(Microsoft::UI::ColorHelper::FromArgb(255, 0xEC, 0xEC, 0xEE));
-        title_bar.ButtonPressedBackgroundColor(Microsoft::UI::ColorHelper::FromArgb(255, 0x2C, 0x2C, 0x32));
 
         HWND hwnd{};
         m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
@@ -577,13 +585,12 @@ namespace winrt::Dora::implementation
             track.Height(2);
             track.Width(150);
             track.HorizontalAlignment(HorizontalAlignment::Left);
-            track.Background(Media::SolidColorBrush{ Microsoft::UI::ColorHelper::FromArgb(255, 0x2A, 0x2A, 0x30) });
+            track.Background(app_resource<Media::Brush>(L"DoraTrackBrush"));
             Microsoft::UI::Xaml::Shapes::Rectangle bar;
             bar.Height(2);
             bar.Width(150 * d.used);
             bar.HorizontalAlignment(HorizontalAlignment::Left);
-            bar.Fill(d.used > 0.9 ? Media::Brush{ Media::SolidColorBrush{ Microsoft::UI::ColorHelper::FromArgb(255, 0xF2, 0xA6, 0x5A) } }
-                                  : accent);
+            bar.Fill(d.used > 0.9 ? app_resource<Media::Brush>(L"DoraWarnBrush") : accent);
             track.Children().Append(bar);
             Grid::SetRow(track, 1);
             Grid::SetColumnSpan(track, 2);
@@ -3299,10 +3306,15 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnViewOptionClick(IInspectable const&, RoutedEventArgs const&)
     {
-        const bool hidden = ShowHiddenItem().IsChecked();
-        const bool system = ShowSystemItem().IsChecked();
-        const bool extensions = ShowExtensionsItem().IsChecked();
+        ApplyViewOptions(ShowHiddenItem().IsChecked(), ShowSystemItem().IsChecked(), ShowExtensionsItem().IsChecked());
+    }
+
+    void MainWindow::ApplyViewOptions(bool hidden, bool system, bool extensions)
+    {
         const bool relist = hidden != m_showHidden || system != m_showSystem;
+        ShowHiddenItem().IsChecked(hidden);
+        ShowSystemItem().IsChecked(system);
+        ShowExtensionsItem().IsChecked(extensions);
         m_showHidden = hidden;
         m_showSystem = system;
         m_showExtensions = extensions;
@@ -3332,6 +3344,14 @@ namespace winrt::Dora::implementation
             m_showHidden = read(L"showHidden", false);
             m_showSystem = read(L"showSystem", false);
             m_showExtensions = read(L"showExtensions", true);
+            m_mica = read(L"mica", true);
+            auto read_int = [&](wchar_t const* key, std::int32_t fallback) {
+                auto v = values.TryLookup(key);
+                return v ? unbox_value<std::int32_t>(v) : fallback;
+            };
+            m_theme = std::clamp(read_int(L"theme", 0), 0, 2);
+            m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
+            if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
         catch (...)
         {
@@ -3350,6 +3370,10 @@ namespace winrt::Dora::implementation
             values.Insert(L"showHidden", box_value(m_showHidden));
             values.Insert(L"showSystem", box_value(m_showSystem));
             values.Insert(L"showExtensions", box_value(m_showExtensions));
+            values.Insert(L"mica", box_value(m_mica));
+            values.Insert(L"theme", box_value(m_theme));
+            values.Insert(L"startMode", box_value(m_startMode));
+            values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
         catch (...)
         {
@@ -3608,5 +3632,189 @@ namespace winrt::Dora::implementation
         }
         add(L"Refresh", L"\uE72C", L"F5", [](MainWindow& w) { if (w.m_active) w.StartLoad(w.m_active); });
         return menu;
+    }
+
+
+    // ---- theme and settings --------------------------------------------------------------------
+
+    namespace
+    {
+        struct PaletteEntry
+        {
+            wchar_t const* key;
+            std::uint32_t dark;  // 0xAARRGGBB
+            std::uint32_t light;
+        };
+        // One brush object per key (App.xaml); ApplyTheme recolours them in place, so everything
+        // that uses them (XAML and code-built elements alike) follows without being rebuilt.
+        constexpr PaletteEntry palette[]{
+            { L"DoraWindowBrush", 0xFF141416, 0xFFEDEDF0 },
+            { L"DoraSurfaceBrush", 0xFF1B1B1F, 0xFFFBFBFC },
+            { L"DoraRaisedBrush", 0xFF232328, 0xFFEEEEF2 },
+            { L"DoraHoverBrush", 0xFF222227, 0xFFF0F0F4 },
+            { L"DoraActiveBrush", 0xFF1F1F23, 0xFFE9E9EE },
+            { L"DoraTextBrush", 0xFFECECEE, 0xFF1B1B1F },
+            { L"DoraMutedBrush", 0xFF9C9CA6, 0xFF5A5A64 },
+            { L"DoraFaintBrush", 0xFF8A8A94, 0xFF73737D },
+            { L"DoraDividerBrush", 0xFF4A4A52, 0xFFB4B4BC },
+            { L"DoraAccentBrush", 0xFF9D8CFF, 0xFF6A55E6 },
+            { L"DoraFolderBrush", 0xFFB8ADFF, 0xFF7B69EE },
+            { L"DoraSelectionBrush", 0xFF322F47, 0xFFE3DEFF },
+            { L"DoraSelectionHoverBrush", 0xFF38354F, 0xFFD8D1FF },
+            { L"DoraTabHoverBrush", 0xFF1A1A1D, 0xFFE4E4E9 },
+            { L"DoraPressedBrush", 0xFF26262B, 0xFFE2E2E8 },
+            { L"DoraPressedStrongBrush", 0xFF2C2C32, 0xFFDADAE1 },
+            { L"DoraDisabledBrush", 0xFF5E5E66, 0xFFA6A6AE },
+            { L"DoraOutlineBrush", 0xFF55555F, 0xFF9C9CA8 },
+            { L"DoraGhost1Brush", 0xFF26262C, 0xFFEFEFF3 },
+            { L"DoraGhost2Brush", 0xFF2A2A31, 0xFFF5F5F8 },
+            { L"DoraGhost3Brush", 0xFF2F2F37, 0xFFFFFFFF },
+            { L"DoraGhostBorderBrush", 0xFF3A3A42, 0xFFD2D2DA },
+            { L"DoraGhostBorderStrongBrush", 0xFF45454E, 0xFFC2C2CC },
+            { L"DoraAccentFillBrush", 0x1F9D8CFF, 0x1F6A55E6 },
+            { L"DoraAccentFillStrongBrush", 0x269D8CFF, 0x266A55E6 },
+            { L"DoraTrackBrush", 0xFF2A2A30, 0xFFD9D9E0 },
+            { L"DoraCloseHoverBrush", 0xFF2A2A31, 0xFFDEDEE4 },
+            { L"DoraWarnBrush", 0xFFF2A65A, 0xFFD9822B },
+        };
+
+        Windows::UI::Color argb(std::uint32_t v)
+        {
+            return Microsoft::UI::ColorHelper::FromArgb(static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
+                                                        static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v));
+        }
+    }
+
+    void MainWindow::ApplyTheme()
+    {
+        Root().RequestedTheme(m_theme == 1 ? ElementTheme::Light : m_theme == 2 ? ElementTheme::Dark : ElementTheme::Default);
+        const bool dark = Root().ActualTheme() == ElementTheme::Dark;
+        const bool mica = m_mica && Microsoft::UI::Composition::SystemBackdrops::MicaController::IsSupported();
+
+        auto resources = Application::Current().Resources();
+        for (auto const& entry : palette)
+        {
+            auto brush = resources.Lookup(box_value(entry.key)).try_as<Media::SolidColorBrush>();
+            if (!brush) continue;
+            std::uint32_t color = dark ? entry.dark : entry.light;
+            if (mica && std::wstring_view{ entry.key } == L"DoraWindowBrush") color &= 0x00FFFFFF; // let Mica show through
+            brush.Color(argb(color));
+        }
+
+        if (mica)
+        {
+            if (!SystemBackdrop()) SystemBackdrop(Media::MicaBackdrop{});
+        }
+        else SystemBackdrop(nullptr);
+
+        auto title_bar = AppWindow().TitleBar();
+        auto color_of = [&](wchar_t const* key) {
+            for (auto const& entry : palette)
+            {
+                if (std::wstring_view{ entry.key } == key) return argb(dark ? entry.dark : entry.light);
+            }
+            return Microsoft::UI::Colors::Transparent();
+        };
+        title_bar.ButtonForegroundColor(color_of(L"DoraMutedBrush"));
+        title_bar.ButtonInactiveForegroundColor(color_of(L"DoraFaintBrush"));
+        title_bar.ButtonHoverBackgroundColor(color_of(L"DoraPressedBrush"));
+        title_bar.ButtonHoverForegroundColor(color_of(L"DoraTextBrush"));
+        title_bar.ButtonPressedBackgroundColor(color_of(L"DoraPressedStrongBrush"));
+        title_bar.ButtonPressedForegroundColor(color_of(L"DoraTextBrush"));
+        app::SetMenuTheme(dark);
+    }
+
+    std::wstring MainWindow::StartLocation() const
+    {
+        switch (m_startMode)
+        {
+        case 2: return app::places::this_pc;
+        case 3:
+            if (!m_startFolder.empty()) return m_startFolder;
+            [[fallthrough]];
+        default: return known_folder(FOLDERID_Profile);
+        }
+    }
+
+    void MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(); }
+
+    fire_and_forget MainWindow::OpenSettings()
+    {
+        auto weak = get_weak();
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.RequestedTheme(Root().ActualTheme());
+        dialog.Title(box_value(L"Settings"));
+        dialog.PrimaryButtonText(L"Save");
+        dialog.CloseButtonText(L"Cancel");
+        dialog.DefaultButton(ContentDialogButton::Primary);
+
+        auto heading = [](wchar_t const* text) {
+            TextBlock t;
+            t.Text(text);
+            t.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
+            t.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
+            return t;
+        };
+        StackPanel panel;
+        panel.Spacing(6);
+        panel.MinWidth(400);
+
+        panel.Children().Append(heading(L"When Dora starts"));
+        RadioButtons start;
+        for (auto text : { L"Open the tabs from last time", L"Open Home", L"Open This PC", L"Open this folder:" })
+        {
+            RadioButton r;
+            r.Content(box_value(text));
+            start.Items().Append(r);
+        }
+        start.SelectedIndex(m_startMode);
+        panel.Children().Append(start);
+        TextBox folder;
+        folder.Text(m_startFolder);
+        folder.PlaceholderText(L"D:\\Projects");
+        folder.IsEnabled(m_startMode == 3);
+        folder.Margin(ThicknessHelper::FromLengths(28, 0, 0, 0));
+        start.SelectionChanged([folder, start](auto&&, auto&&) { folder.IsEnabled(start.SelectedIndex() == 3); });
+        panel.Children().Append(folder);
+
+        panel.Children().Append(heading(L"Show"));
+        auto check = [&](wchar_t const* text, bool value) {
+            CheckBox box;
+            box.Content(box_value(text));
+            box.IsChecked(value);
+            panel.Children().Append(box);
+            return box;
+        };
+        auto hidden = check(L"Hidden files", m_showHidden);
+        auto system = check(L"Protected system files", m_showSystem);
+        auto extensions = check(L"File extensions", m_showExtensions);
+
+        panel.Children().Append(heading(L"Look"));
+        RadioButtons theme;
+        for (auto text : { L"Same as Windows", L"Light", L"Dark" })
+        {
+            RadioButton r;
+            r.Content(box_value(text));
+            theme.Items().Append(r);
+        }
+        theme.SelectedIndex(m_theme);
+        panel.Children().Append(theme);
+        auto mica = check(L"Translucent window background (Mica)", m_mica);
+
+        ScrollViewer scroll;
+        scroll.Content(panel);
+        dialog.Content(scroll);
+
+        const auto result = co_await dialog.ShowAsync();
+        auto self = weak.get();
+        if (!self || result != ContentDialogResult::Primary) co_return;
+        self->m_startMode = std::max(0, start.SelectedIndex());
+        self->m_startFolder = trim_trailing_slash(std::wstring{ folder.Text() });
+        self->m_theme = std::max(0, theme.SelectedIndex());
+        self->m_mica = mica.IsChecked().Value();
+        self->ApplyViewOptions(hidden.IsChecked().Value(), system.IsChecked().Value(), extensions.IsChecked().Value()); // saves too
+        self->SaveSettings();
+        self->ApplyTheme();
     }
 }

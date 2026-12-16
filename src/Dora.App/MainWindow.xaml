@@ -6,7 +6,7 @@
     xmlns:local="using:Dora"
     Title="Dora">
 
-    <Grid x:Name="Root" RequestedTheme="Dark" Background="{StaticResource DoraWindowBrush}"
+    <Grid x:Name="Root" Background="{StaticResource DoraWindowBrush}"
           KeyboardAcceleratorPlacementMode="Hidden">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
@@ -48,7 +48,7 @@
             </Grid.ColumnDefinitions>
             <Border Width="18" Height="18" CornerRadius="6" Background="{StaticResource DoraAccentBrush}"
                     VerticalAlignment="Center">
-                <TextBlock Text="d" FontSize="11" FontWeight="Bold" Foreground="{StaticResource DoraWindowBrush}"
+                <TextBlock Text="d" FontSize="11" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-2,0,0" />
             </Border>
             <TabView x:Name="Tabs" Grid.Column="1" VerticalAlignment="Stretch" TabWidthMode="SizeToContent"
@@ -60,20 +60,20 @@
                     <!-- Quiet, text-only tabs (see the design canvas): no strip background, a soft pill when selected. -->
                     <SolidColorBrush x:Key="TabViewBackground" Color="Transparent" />
                     <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected" Color="#1F1F23" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPointerOver" Color="#1A1A1D" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderBackgroundPressed" Color="#1A1A1D" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderForeground" Color="#9C9CA6" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPointerOver" Color="#ECECEE" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundPressed" Color="#ECECEE" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderForegroundSelected" Color="#ECECEE" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonForeground" Color="#9C9CA6" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonForegroundPointerOver" Color="#ECECEE" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderCloseButtonBackgroundPointerOver" Color="#2A2A31" />
+                    <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="DoraActiveBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="DoraTabHoverBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="DoraTabHoverBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="DoraMutedBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="DoraTextBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="DoraTextBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderCloseButtonForeground" ResourceKey="DoraMutedBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderCloseButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                    <StaticResource x:Key="TabViewItemHeaderCloseButtonBackgroundPointerOver" ResourceKey="DoraCloseHoverBrush" />
                     <SolidColorBrush x:Key="TabViewItemSeparator" Color="Transparent" />
-                    <SolidColorBrush x:Key="TabViewButtonForeground" Color="#9C9CA6" />
-                    <SolidColorBrush x:Key="TabViewButtonBackgroundPointerOver" Color="#1F1F23" />
-                    <SolidColorBrush x:Key="TabViewButtonForegroundPointerOver" Color="#ECECEE" />
+                    <StaticResource x:Key="TabViewButtonForeground" ResourceKey="DoraMutedBrush" />
+                    <StaticResource x:Key="TabViewButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
+                    <StaticResource x:Key="TabViewButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
                 </TabView.Resources>
                 <TabView.TabStripFooter>
                     <Grid x:Name="DragRegion" Background="Transparent" MinWidth="120" />
@@ -90,10 +90,10 @@
             <!-- Sidebar. Lightweight styling keeps the buttons quiet. -->
             <ScrollViewer Grid.Column="0" Padding="20,20,12,16">
                 <ScrollViewer.Resources>
-                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#1F1F23" />
-                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#26262B" />
-                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#ECECEE" />
-                    <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#ECECEE" />
+                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
+                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
+                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraTextBrush" />
                 </ScrollViewer.Resources>
                 <StackPanel Spacing="2">
                     <StackPanel x:Name="PlacesPanel" Spacing="2" />
@@ -123,11 +123,11 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.Resources>
-                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#26262B" />
-                    <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#2C2C32" />
-                    <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#ECECEE" />
+                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraPressedBrush" />
+                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedStrongBrush" />
+                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
                     <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
-                    <SolidColorBrush x:Key="ButtonForegroundDisabled" Color="#5E5E66" />
+                    <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DoraDisabledBrush" />
                 </Grid.Resources>
 
                 <!-- Header: back/forward, path as heading -->
@@ -213,6 +213,10 @@
                                     <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="Settings" KeyboardAcceleratorTextOverride="Ctrl+," Click="OnSettingsClick">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
@@ -271,10 +275,10 @@
                         <KeyboardAccelerator Key="F2" Invoked="OnRenameAccelerator" />
                     </ListView.KeyboardAccelerators>
                     <ListView.Resources>
-                        <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#222227" />
-                        <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#322F47" />
-                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#38354F" />
-                        <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPressed" Color="#38354F" />
+                        <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraHoverBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraSelectionBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraSelectionHoverBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraSelectionHoverBrush" />
                         <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
                     </ListView.Resources>
                     <ListView.ItemContainerStyle>
@@ -301,7 +305,7 @@
                                     <ColumnDefinition Width="96" />
                                 </Grid.ColumnDefinitions>
                                 <Border Grid.ColumnSpan="3" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
-                                        BorderBrush="#55555F" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
+                                        BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="20" />
@@ -316,7 +320,7 @@
                                             <ScalarTransition Duration="0:0:0.15" />
                                         </Button.OpacityTransition>
                                         <Border Width="16" Height="16" CornerRadius="5" Background="{StaticResource DoraAccentBrush}">
-                                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraWindowBrush}" />
+                                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                                         </Border>
                                     </Button>
                                     <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
@@ -342,11 +346,11 @@
                      and rendered to a bitmap for the drag; see PrepareDragAsync. -->
                 <Canvas Grid.Row="2" IsHitTestVisible="False">
                     <Grid x:Name="DragGhost" Canvas.Left="-4000" Canvas.Top="0" Padding="4">
-                        <Border x:Name="GhostBack2" Margin="10,10,0,0" CornerRadius="10" Background="#26262C"
-                                BorderBrush="#3A3A42" BorderThickness="1" />
-                        <Border x:Name="GhostBack1" Margin="5,5,5,5" CornerRadius="10" Background="#2A2A31"
-                                BorderBrush="#3A3A42" BorderThickness="1" />
-                        <Border Margin="0,0,10,10" CornerRadius="10" Background="#2F2F37" BorderBrush="#45454E"
+                        <Border x:Name="GhostBack2" Margin="10,10,0,0" CornerRadius="10" Background="{StaticResource DoraGhost1Brush}"
+                                BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
+                        <Border x:Name="GhostBack1" Margin="5,5,5,5" CornerRadius="10" Background="{StaticResource DoraGhost2Brush}"
+                                BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
+                        <Border Margin="0,0,10,10" CornerRadius="10" Background="{StaticResource DoraGhost3Brush}" BorderBrush="{StaticResource DoraGhostBorderStrongBrush}"
                                 BorderThickness="1" Padding="10,7">
                             <StackPanel Orientation="Horizontal" Spacing="10">
                                 <Grid Width="20" Height="20" VerticalAlignment="Center">
@@ -358,7 +362,7 @@
                                 <Border x:Name="GhostCount" MinWidth="20" Height="20" Padding="6,0" CornerRadius="10"
                                         Background="{StaticResource DoraAccentBrush}" VerticalAlignment="Center">
                                     <TextBlock x:Name="GhostCountText" FontSize="11" FontWeight="SemiBold"
-                                               Foreground="{StaticResource DoraWindowBrush}"
+                                               Foreground="{StaticResource DoraSurfaceBrush}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
                             </StackPanel>
@@ -366,8 +370,8 @@
                         <!-- Shown on the "copy" variant of the drag image. -->
                         <Border x:Name="GhostCopyBadge" Visibility="Collapsed" Width="18" Height="18" CornerRadius="9"
                                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"
-                                Background="{StaticResource DoraAccentBrush}" BorderBrush="#141416" BorderThickness="2">
-                            <FontIcon Glyph="&#xE710;" FontSize="9" FontWeight="Bold" Foreground="#141416" />
+                                Background="{StaticResource DoraAccentBrush}" BorderBrush="{StaticResource DoraSurfaceBrush}" BorderThickness="2">
+                            <FontIcon Glyph="&#xE710;" FontSize="9" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                         </Border>
                     </Grid>
                 </Canvas>
@@ -376,12 +380,12 @@
                 <Canvas x:Name="MarqueeLayer" Grid.Row="2">
                     <!-- Drop target while dragging files over the list: a folder row, or the whole list. -->
                     <Rectangle x:Name="DropHighlight" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
-                               Stroke="#9D8CFF" Fill="#1F9D8CFF" />
+                               Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillBrush}" />
                     <!-- Inline rename: placed over the row being renamed. -->
                     <TextBox x:Name="RenameBox" Visibility="Collapsed" Height="30" MinHeight="0" Padding="8,4" FontSize="14"
                              IsHitTestVisible="True" KeyDown="OnRenameKeyDown" LostFocus="OnRenameLostFocus" />
                     <Rectangle x:Name="Marquee" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="4" RadiusY="4" StrokeThickness="1"
-                               Stroke="#9D8CFF" Fill="#269D8CFF" />
+                               Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillStrongBrush}" />
                 </Canvas>
 
                 <!-- Holds keyboard focus while the list is empty (an empty ListView cannot), so keys like
