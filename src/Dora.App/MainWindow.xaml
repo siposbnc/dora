@@ -257,6 +257,7 @@
                         <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="OnCopyPathAccelerator" />
                         <KeyboardAccelerator Key="Enter" Modifiers="Menu" Invoked="OnPropertiesAccelerator" />
                         <KeyboardAccelerator Key="N" Modifiers="Control,Shift" Invoked="OnNewFolderAccelerator" />
+                        <KeyboardAccelerator Key="F2" Invoked="OnRenameAccelerator" />
                     </ListView.KeyboardAccelerators>
                     <ListView.Resources>
                         <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#222227" />
@@ -361,11 +362,14 @@
                 </Canvas>
 
                 <!-- Drag-selection rectangle, drawn over the list -->
-                <Canvas x:Name="MarqueeLayer" Grid.Row="2" IsHitTestVisible="False">
+                <Canvas x:Name="MarqueeLayer" Grid.Row="2">
                     <!-- Drop target while dragging files over the list: a folder row, or the whole list. -->
-                    <Rectangle x:Name="DropHighlight" Visibility="Collapsed" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
+                    <Rectangle x:Name="DropHighlight" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
                                Stroke="#9D8CFF" Fill="#1F9D8CFF" />
-                    <Rectangle x:Name="Marquee" Visibility="Collapsed" RadiusX="4" RadiusY="4" StrokeThickness="1"
+                    <!-- Inline rename: placed over the row being renamed. -->
+                    <TextBox x:Name="RenameBox" Visibility="Collapsed" Height="30" MinHeight="0" Padding="8,4" FontSize="14"
+                             IsHitTestVisible="True" KeyDown="OnRenameKeyDown" LostFocus="OnRenameLostFocus" />
+                    <Rectangle x:Name="Marquee" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="4" RadiusY="4" StrokeThickness="1"
                                Stroke="#9D8CFF" Fill="#269D8CFF" />
                 </Canvas>
 

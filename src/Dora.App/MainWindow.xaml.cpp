@@ -231,6 +231,12 @@ namespace winrt::Dora::implementation
             m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
         });
 
+        // Type-ahead selection: letters typed anywhere outside a text box pick a row.
+        Root().AddHandler(UIElement::CharacterReceivedEvent(),
+                          box_value(Windows::Foundation::TypedEventHandler<UIElement, CharacterReceivedRoutedEventArgs>{
+                              this, &MainWindow::OnFileListCharacterReceived }),
+                          true); // the ListView marks characters handled itself
+
         // Mouse buttons 4/5: back/forward, anywhere in the window.
         Root().AddHandler(UIElement::PointerPressedEvent(),
                           box_value(PointerEventHandler([this](IInspectable const&, PointerRoutedEventArgs const& args) {
@@ -960,6 +966,11 @@ namespace winrt::Dora::implementation
                 // e.g. a folder just made with New folder: select only it and bring it into view.
                 SelectByName(tab->select_after_load);
                 tab->select_after_load.clear();
+                if (tab->rename_after_load)
+                {
+                    tab->rename_after_load = false;
+                    BeginRename(FileList().SelectedIndex());
+                }
             }
             UpdateCounts();
             UpdateChecks();
@@ -1385,6 +1396,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnFileListKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
     {
+        m_quietCursor = false; // the keyboard is in use: show where the cursor is
         switch (args.Key())
         {
         case Windows::System::VirtualKey::Enter:
@@ -1881,6 +1893,8 @@ namespace winrt::Dora::implementation
         add(items, L"Cut", L"\uE8C6", L"Ctrl+X", [](MainWindow& w) { w.CopySelection(true); });
         add(items, L"Copy", L"\uE8C8", L"Ctrl+C", [](MainWindow& w) { w.CopySelection(false); });
         add(items, L"Delete", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(false); });
+        if (single)
+            add(items, L"Rename", L"\uE8AC", L"F2", [](MainWindow& w) { w.BeginRename(w.FileList().SelectedIndex()); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
         add(items, L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
@@ -1892,6 +1906,19 @@ namespace winrt::Dora::implementation
             app::shell::InvokeVerb(w.m_hwnd, w.m_active->path, w.SelectedNames(), "link");
         });
         add(more.Items(), L"Delete permanently", nullptr, L"Shift+Del", [](MainWindow& w) { w.DeleteSelection(true); });
+        if (single_file)
+        {
+            const auto ext = core::extension_of(picked.front().name);
+            for (auto program : { L".exe", L".bat", L".cmd", L".msi", L".com" })
+            {
+                if (same_path(std::wstring{ ext }, program))
+                {
+                    add(more.Items(), L"Run as administrator", nullptr, nullptr,
+                        [first_path](MainWindow& w) { app::shell::RunAsAdmin(w.m_hwnd, first_path); });
+                    break;
+                }
+            }
+        }
         if (single_folder)
             add(more.Items(), L"Open in Terminal", nullptr, nullptr, [first_path](MainWindow&) { app::shell::OpenTerminal(first_path); });
         items.Append(MenuFlyoutSeparator{});
@@ -2021,7 +2048,11 @@ namespace winrt::Dora::implementation
         auto self = weak.get();
         if (!self || name.empty()) co_return;
         // The live update that follows shows it; select it then (rename comes with file operations).
-        if (same_path(tab->path, where)) tab->select_after_load = name;
+        if (same_path(tab->path, where))
+        {
+            tab->select_after_load = name;
+            tab->rename_after_load = true; // like Explorer: type the new name straight away
+        }
     }
 
     void MainWindow::OnRowCheckClick(IInspectable const& sender, RoutedEventArgs const&)
@@ -2120,6 +2151,7 @@ namespace winrt::Dora::implementation
         }
         if (m_pressIndex >= 0)
         {
+            m_quietCursor = false;
             if (!m_holdTimer)
             {
                 m_holdTimer = m_dispatcher.CreateTimer();
@@ -2203,6 +2235,28 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnListPointerReleased(IInspectable const&, PointerRoutedEventArgs const& args)
     {
+        if (m_marqueeArmed && m_pressIndex < 0)
+        {
+            // Empty space (or a drag selection): keys (type-ahead, F2, arrows) should go to the
+            // list. The list hands focus to its inner scroller, which ignores them, so focus a row
+            // once the list is done with the click, without the keyboard outline until a key is used.
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+                auto self = weak.get();
+                if (!self) return;
+                const auto count = static_cast<std::int32_t>(self->m_source->Size());
+                const auto selected = self->FileList().SelectedIndex();
+                const auto index = selected >= 0 ? selected : (count > 0 ? 0 : -1);
+                auto row = index >= 0 ? self->FileList().ContainerFromIndex(index).try_as<Control>() : nullptr;
+                if (!row)
+                {
+                    self->FocusList();
+                    return;
+                }
+                self->m_quietCursor = true;
+                row.Focus(FocusState::Pointer);
+                self->UpdateFocusVisual();
+            });
+        }
         if (m_marqueeActive)
         {
             FileList().ReleasePointerCapture(args.Pointer());
@@ -2285,6 +2339,11 @@ namespace winrt::Dora::implementation
         // (Ctrl+arrows); on a selected row the highlight already shows where it is. Drawn by the
         // row template (CursorOpacity), not the system focus rectangle, so it updates reliably.
         std::int32_t cursor = -1;
+        if (m_quietCursor)
+        {
+            m_source->SetCursor(-1); // focused by a click on empty space: no outline yet
+            return;
+        }
         if (auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<ListViewItem>())
         {
             const auto index = FileList().IndexFromContainer(focused);
@@ -2948,5 +3007,130 @@ namespace winrt::Dora::implementation
         catch (...)
         {
         }
+    }
+
+    // ---- inline rename and type-ahead ---------------------------------------------------------
+
+    void MainWindow::BeginRename(std::int32_t index)
+    {
+        if (!m_active || index < 0) return;
+        auto entry = m_source->EntryAt(static_cast<std::uint32_t>(index));
+        if (!entry) return;
+        // Search results carry "sub\name": rename inside that sub-folder.
+        std::wstring name = entry->name, folder = m_active->path;
+        if (const auto slash = name.find_last_of(L'\\'); slash != std::wstring::npos)
+        {
+            folder = join(folder, name.substr(0, slash));
+            name = name.substr(slash + 1);
+        }
+        m_renameIndex = index;
+        m_renameFolder = folder;
+        m_renameOld = name;
+        const bool is_folder = entry->is_directory();
+        FileList().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(index)));
+        // Place it once the row is in view.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), index, name, is_folder]() {
+            auto self = weak.get();
+            if (!self || self->m_renameIndex != index) return;
+            auto scroller = self->ListScroller();
+            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+            auto box = self->RenameBox();
+            Canvas::SetLeft(box, 64);
+            Canvas::SetTop(box, index * row_height - offset + 2);
+            box.Width(std::max(160.0, self->FileList().ActualWidth() - 64 - 300));
+            box.Text(name);
+            box.Visibility(Visibility::Visible);
+            box.Focus(FocusState::Programmatic);
+            // Select the name without its extension, so typing keeps ".docx" (folders: everything).
+            const auto ext = is_folder ? std::wstring_view{} : core::extension_of(name);
+            box.Select(0, static_cast<std::int32_t>(name.size() - ext.size()));
+        });
+    }
+
+    void MainWindow::EndRename(bool commit)
+    {
+        if (m_renameIndex < 0) return;
+        const auto folder = m_renameFolder, old_name = m_renameOld;
+        std::wstring new_name{ RenameBox().Text() };
+        m_renameIndex = -1;
+        RenameBox().Visibility(Visibility::Collapsed);
+        while (!new_name.empty() && (new_name.back() == L' ' || new_name.back() == L'.')) new_name.pop_back(); // as Windows does
+        if (commit && !new_name.empty() && new_name != old_name && new_name.find_first_of(L"\\/:*?\"<>|") == std::wstring::npos)
+        {
+            app::shell::Rename(m_hwnd, folder, old_name, new_name);
+            // The live update that follows shows it; keep it selected under its new name.
+            if (m_active && same_path(folder, m_active->path)) m_active->select_after_load = new_name;
+        }
+        FocusList();
+    }
+
+    void MainWindow::OnRenameKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
+    {
+        if (args.Key() == Windows::System::VirtualKey::Enter)
+        {
+            std::wstring typed{ RenameBox().Text() };
+            if (typed.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos)
+            {
+                ::MessageBeep(MB_ICONWARNING); // not allowed in file names; keep editing
+            }
+            else EndRename(true);
+            args.Handled(true);
+        }
+        else if (args.Key() == Windows::System::VirtualKey::Escape)
+        {
+            EndRename(false);
+            args.Handled(true);
+        }
+    }
+
+    void MainWindow::OnRenameLostFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        EndRename(true); // clicking elsewhere keeps the new name, like Explorer
+    }
+
+    void MainWindow::OnRenameAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        if (FileList().SelectedRanges().Size() > 0) BeginRename(FileList().SelectedIndex());
+        args.Handled(true);
+    }
+
+    void MainWindow::OnFileListCharacterReceived(UIElement const&, CharacterReceivedRoutedEventArgs const& args)
+    {
+        // Type-ahead: letters jump to the first name starting with them; the same letter again
+        // moves on to the next match. A pause of a second starts over.
+        const wchar_t ch = args.Character();
+        if (ch < L' ' || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0 || m_renameIndex >= 0) return;
+        // Typing into a text box (path, search, rename) is not type-ahead.
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (node.try_as<TextBox>() || node.try_as<AutoSuggestBox>()) return;
+        }
+        const auto now = clock::now();
+        if (now - m_typeAheadAt > std::chrono::milliseconds(1000)) m_typeAhead.clear();
+        m_typeAheadAt = now;
+        const bool repeat = m_typeAhead.size() == 1 && m_typeAhead[0] == ch;
+        if (!repeat) m_typeAhead += ch;
+
+        const auto count = static_cast<std::int32_t>(m_source->Size());
+        if (count == 0) return;
+        const auto current = std::max(0, FileList().SelectedIndex());
+        const std::int32_t first = repeat ? current + 1 : current;
+        for (std::int32_t step = 0; step < count; ++step)
+        {
+            const auto i = (first + step) % count;
+            auto e = m_source->EntryAt(static_cast<std::uint32_t>(i));
+            if (e && e->name.size() >= m_typeAhead.size() &&
+                ::CompareStringOrdinal(e->name.c_str(), static_cast<int>(m_typeAhead.size()), m_typeAhead.c_str(),
+                                       static_cast<int>(m_typeAhead.size()), TRUE) == CSTR_EQUAL)
+            {
+                FileList().SelectedIndex(i);
+                FileList().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(i)));
+                // Move the keyboard cursor too, so arrows continue from here (and no stale outline).
+                FileList().UpdateLayout();
+                if (auto row = FileList().ContainerFromIndex(i).try_as<Control>()) row.Focus(FocusState::Keyboard);
+                break;
+            }
+        }
+        args.Handled(true);
     }
 }

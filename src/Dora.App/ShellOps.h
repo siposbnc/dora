@@ -30,6 +30,12 @@ namespace dora::app::shell
     // To the Recycle Bin, or permanently (Windows asks first). Background thread.
     void Delete(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool permanent);
 
+    // Renames one item (Explorer's rules: conflicts, undo). Background thread.
+    void Rename(HWND owner, std::wstring const& folder, std::wstring const& old_name, std::wstring const& new_name);
+
+    // Starts a program elevated (UAC prompt).
+    void RunAsAdmin(HWND owner, std::wstring const& file);
+
     void OpenWith(HWND owner, std::wstring const& file);
     void OpenTerminal(std::wstring const& folder);
 

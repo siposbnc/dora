@@ -261,6 +261,29 @@ namespace dora::app::shell
         });
     }
 
+    void Rename(HWND owner, std::wstring const& folder, std::wstring const& old_name, std::wstring const& new_name)
+    {
+        on_operation_thread([owner, folder, old_name, new_name] {
+            com_ptr<IShellItem> item;
+            if (FAILED(::SHCreateItemFromParsingName(join(folder, old_name).c_str(), nullptr, IID_PPV_ARGS(item.put())))) return;
+            auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD);
+            if (!op) return;
+            op->RenameItem(item.get(), new_name.c_str(), nullptr);
+            op->PerformOperations();
+        });
+    }
+
+    void RunAsAdmin(HWND owner, std::wstring const& file)
+    {
+        SHELLEXECUTEINFOW info{ sizeof(info) };
+        info.fMask = SEE_MASK_ASYNCOK;
+        info.hwnd = owner;
+        info.lpVerb = L"runas";
+        info.lpFile = file.c_str();
+        info.nShow = SW_SHOWNORMAL;
+        ::ShellExecuteExW(&info);
+    }
+
     void OpenWith(HWND owner, std::wstring const& file)
     {
         OPENASINFO info{};

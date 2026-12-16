@@ -52,6 +52,7 @@ namespace winrt::Dora::implementation
         ::dora::app::EntrySnapshot filtered_from;
         std::wstring filtered_text;
         std::wstring free_text;                     // "126 GB free" for the footer
+        bool rename_after_load = false;             // a new folder: start renaming it once it shows
 
         // Live updates: watches watched_path while the tab shows it.
         std::unique_ptr<::dora::core::DirectoryWatcher> watcher;
@@ -83,6 +84,9 @@ namespace winrt::Dora::implementation
         void OnFileListSelectionChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
         void OnFileListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
         void OnRowCheckClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnRenameKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnRenameLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnFileListCharacterReceived(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::CharacterReceivedRoutedEventArgs const&);
         void OnListDragEnter(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnListDragOver(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnListDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
@@ -121,6 +125,7 @@ namespace winrt::Dora::implementation
         void OnPreviousTabAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnTabNumberAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnFindAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnRenameAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnCopyAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnCutAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnPasteAccelerator(Accelerator const&, AcceleratorArgs const&);
@@ -229,6 +234,8 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        void BeginRename(std::int32_t index);
+        void EndRename(bool commit);
         ::dora::app::EntrySnapshot VisibleEntries(TabState& tab);
         void ApplyFilter();
         void StartSearch(std::wstring pattern);
@@ -245,6 +252,12 @@ namespace winrt::Dora::implementation
         bool m_showHidden = false;      // view options (saved in LocalSettings)
         bool m_showSystem = false;
         bool m_showExtensions = true;
+        std::int32_t m_renameIndex = -1;  // inline rename in progress
+        bool m_quietCursor = false;       // list focused by a click: hide the keyboard outline until a key moves it
+        std::wstring m_renameFolder;
+        std::wstring m_renameOld;
+        std::wstring m_typeAhead;         // letters typed in the list (type-ahead selection)
+        std::chrono::steady_clock::time_point m_typeAheadAt{};
 
         // Address box suggestions
         struct FolderCache
