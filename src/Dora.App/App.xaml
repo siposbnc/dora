@@ -3,18 +3,24 @@
     x:Class="Dora.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:local="using:Dora">
+    xmlns:local="using:Dora"
+    xmlns:muxc="using:Microsoft.UI.Xaml.Controls">
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- Dora palette. These are the dark values; MainWindow::ApplyTheme recolours the same brushes
-                 for light/dark at run time, so everything using them follows. -->
+            <!-- Dora palette (the design system: https://claude.ai/artifact/1X1T77XtnqwUgRbLCctrDi).
+                 These are the dark values; MainWindow::ApplyTheme recolours the same brushes for
+                 light/dark at run time, so everything using them follows. -->
             <SolidColorBrush x:Key="DoraWindowBrush" Color="#141416" />
             <SolidColorBrush x:Key="DoraSurfaceBrush" Color="#1B1B1F" />
             <SolidColorBrush x:Key="DoraRaisedBrush" Color="#232328" />
+            <SolidColorBrush x:Key="DoraOverlayBrush" Color="#202025" />
+            <SolidColorBrush x:Key="DoraOverlayBorderBrush" Color="#33333B" />
+            <SolidColorBrush x:Key="DoraOverlayHoverBrush" Color="#2B2B32" />
+            <SolidColorBrush x:Key="DoraOverlayPressedBrush" Color="#323239" />
             <SolidColorBrush x:Key="DoraHoverBrush" Color="#222227" />
             <SolidColorBrush x:Key="DoraActiveBrush" Color="#1F1F23" />
             <SolidColorBrush x:Key="DoraTextBrush" Color="#ECECEE" />
@@ -22,6 +28,9 @@
             <SolidColorBrush x:Key="DoraFaintBrush" Color="#8A8A94" />
             <SolidColorBrush x:Key="DoraDividerBrush" Color="#4A4A52" />
             <SolidColorBrush x:Key="DoraAccentBrush" Color="#9D8CFF" />
+            <SolidColorBrush x:Key="DoraAccentHoverBrush" Color="#B0A2FF" />
+            <SolidColorBrush x:Key="DoraAccentPressedBrush" Color="#8A78F5" />
+            <SolidColorBrush x:Key="DoraOnAccentBrush" Color="#141416" />
             <SolidColorBrush x:Key="DoraFolderBrush" Color="#B8ADFF" />
             <SolidColorBrush x:Key="DoraSelectionBrush" Color="#322F47" />
             <SolidColorBrush x:Key="DoraSelectionHoverBrush" Color="#38354F" />
@@ -40,7 +49,247 @@
             <SolidColorBrush x:Key="DoraTrackBrush" Color="#2A2A30" />
             <SolidColorBrush x:Key="DoraCloseHoverBrush" Color="#2A2A31" />
             <SolidColorBrush x:Key="DoraWarnBrush" Color="#F2A65A" />
+            <SolidColorBrush x:Key="DoraSmokeBrush" Color="#73000000" />
+            <!-- The mark's two violets are the same in both themes (not in the palette table). -->
+            <SolidColorBrush x:Key="DoraMarkBackBrush" Color="#5B47D6" />
+            <SolidColorBrush x:Key="DoraMarkFrontBrush" Color="#9D8CFF" />
+            <SolidColorBrush x:Key="DoraClearBrush" Color="Transparent" />
             <FontFamily x:Key="DoraFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+
+            <!-- ===== Unified controls =====================================================================
+                 Every stock control is pointed at the palette above, so menus, dialogs, tooltips, fields
+                 and check boxes are made of the same material as the main window (design system:
+                 Menu, Dialog, Tooltip, TextField, Choice, Button). -->
+
+            <!-- Subtle keyboard focus everywhere: a thin outline, never the thick white box. -->
+            <StaticResource x:Key="SystemControlFocusVisualPrimaryBrush" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="SystemControlFocusVisualSecondaryBrush" ResourceKey="DoraClearBrush" />
+
+            <!-- Menus (every MenuFlyout, its submenus, and the tab/pin/column menus built in code) -->
+            <StaticResource x:Key="MenuFlyoutPresenterBackground" ResourceKey="DoraOverlayBrush" />
+            <StaticResource x:Key="MenuFlyoutPresenterBorderBrush" ResourceKey="DoraOverlayBorderBrush" />
+            <StaticResource x:Key="MenuFlyoutItemBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+            <StaticResource x:Key="MenuFlyoutItemBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForegroundPressed" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutItemForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutItemKeyboardAcceleratorTextForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemBackgroundSubMenuOpened" ResourceKey="DoraOverlayPressedBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemForegroundPressed" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemForegroundSubMenuOpened" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemChevron" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemChevronPointerOver" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemChevronPressed" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemChevronSubMenuOpened" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="MenuFlyoutSubItemChevronDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemForegroundPressed" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemKeyboardAcceleratorTextForeground" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemKeyboardAcceleratorTextForegroundPointerOver" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemKeyboardAcceleratorTextForegroundPressed" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemKeyboardAcceleratorTextForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemCheckGlyphForeground" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPointerOver" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundPressed" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="ToggleMenuFlyoutItemCheckGlyphForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="MenuFlyoutSeparatorBackground" ResourceKey="DoraOverlayBorderBrush" />
+
+            <Style TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+                <!-- Solid Dora surface, not the system acrylic. -->
+                <Setter Property="SystemBackdrop" Value="{x:Null}" />
+                <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource DoraOverlayBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="0,2,0,2" />
+                <Setter Property="MinWidth" Value="200" />
+            </Style>
+            <Style TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="11,6,11,7" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="ToggleMenuFlyoutItem" BasedOn="{StaticResource DefaultToggleMenuFlyoutItemStyle}">
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="11,6,11,7" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="MenuFlyoutSubItem" BasedOn="{StaticResource DefaultMenuFlyoutSubItemStyle}">
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="11,6,11,7" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="muxc:RadioMenuFlyoutItem" BasedOn="{StaticResource DefaultRadioMenuFlyoutItemStyle}">
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="11,6,11,7" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+            </Style>
+            <Style TargetType="MenuFlyoutSeparator">
+                <Setter Property="Padding" Value="12,3,12,3" />
+            </Style>
+
+            <!-- Tooltips: the same floating surface, 12 px text. -->
+            <StaticResource x:Key="ToolTipBackgroundBrush" ResourceKey="DoraOverlayBrush" />
+            <StaticResource x:Key="ToolTipForegroundBrush" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ToolTipBorderBrush" ResourceKey="DoraOverlayBorderBrush" />
+            <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}">
+                <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource DoraTextBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource DoraOverlayBorderBrush}" />
+                <Setter Property="CornerRadius" Value="7" />
+                <Setter Property="Padding" Value="9,5,9,6" />
+            </Style>
+
+            <!-- Buttons by default: the secondary look (raised fill, no border). -->
+            <StaticResource x:Key="ButtonBackground" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
+            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
+            <StaticResource x:Key="ButtonBackgroundDisabled" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="ButtonForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraMutedBrush" />
+            <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="ButtonBorderBrush" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="ButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="ButtonBorderBrushDisabled" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="AccentButtonBackground" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPointerOver" ResourceKey="DoraAccentHoverBrush" />
+            <StaticResource x:Key="AccentButtonBackgroundPressed" ResourceKey="DoraAccentPressedBrush" />
+            <StaticResource x:Key="AccentButtonForeground" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPointerOver" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="AccentButtonForegroundPressed" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrush" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="AccentButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
+            <Style x:Key="DoraSecondaryButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="16,0,16,1" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+            </Style>
+            <Style x:Key="DoraPrimaryButton" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}">
+                <Setter Property="Height" Value="32" />
+                <Setter Property="Padding" Value="16,0,16,1" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+            </Style>
+
+            <!-- Dialogs: a card like the main one, one flat area, Dora buttons. -->
+            <StaticResource x:Key="ContentDialogBackground" ResourceKey="DoraSurfaceBrush" />
+            <StaticResource x:Key="ContentDialogTopOverlay" ResourceKey="DoraSurfaceBrush" />
+            <StaticResource x:Key="ContentDialogBorderBrush" ResourceKey="DoraOverlayBorderBrush" />
+            <StaticResource x:Key="ContentDialogForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="ContentDialogSmokeFill" ResourceKey="DoraSmokeBrush" />
+            <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+                <Setter Property="CornerRadius" Value="14" />
+                <Setter Property="PrimaryButtonStyle" Value="{StaticResource DoraPrimaryButton}" />
+                <Setter Property="SecondaryButtonStyle" Value="{StaticResource DoraSecondaryButton}" />
+                <Setter Property="CloseButtonStyle" Value="{StaticResource DoraSecondaryButton}" />
+            </Style>
+
+            <!-- Check boxes and radio buttons (Settings): outline when off, accent when on. -->
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillUnchecked" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPointerOver" ResourceKey="DoraPressedBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillUncheckedPressed" ResourceKey="DoraPressedStrongBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUnchecked" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPointerOver" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeUncheckedPressed" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillChecked" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPointerOver" ResourceKey="DoraAccentHoverBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundFillCheckedPressed" ResourceKey="DoraAccentPressedBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeChecked" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPointerOver" ResourceKey="DoraAccentHoverBrush" />
+            <StaticResource x:Key="CheckBoxCheckBackgroundStrokeCheckedPressed" ResourceKey="DoraAccentPressedBrush" />
+            <StaticResource x:Key="CheckBoxCheckGlyphForegroundChecked" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" ResourceKey="DoraOnAccentBrush" />
+            <StaticResource x:Key="CheckBoxForegroundUnchecked" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="CheckBoxForegroundUncheckedPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="CheckBoxForegroundUncheckedPressed" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="CheckBoxForegroundChecked" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="CheckBoxForegroundCheckedPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="CheckBoxForegroundCheckedPressed" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseStroke" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseStrokePointerOver" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseStrokePressed" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseFill" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseFillPointerOver" ResourceKey="DoraPressedBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseFillPressed" ResourceKey="DoraPressedStrongBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStroke" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePointerOver" ResourceKey="DoraAccentHoverBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedStrokePressed" ResourceKey="DoraAccentPressedBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFill" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPointerOver" ResourceKey="DoraAccentHoverBrush" />
+            <StaticResource x:Key="RadioButtonOuterEllipseCheckedFillPressed" ResourceKey="DoraAccentPressedBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphFill" ResourceKey="DoraSurfaceBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphFillPointerOver" ResourceKey="DoraSurfaceBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphFillPressed" ResourceKey="DoraSurfaceBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphStroke" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphStrokePointerOver" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="RadioButtonCheckGlyphStrokePressed" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="RadioButtonForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="RadioButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="RadioButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+            <Style TargetType="CheckBox" BasedOn="{StaticResource DefaultCheckBoxStyle}">
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+            </Style>
+            <Style TargetType="RadioButton" BasedOn="{StaticResource DefaultRadioButtonStyle}">
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
+            </Style>
+
+            <!-- Text fields: raised fill, no underline, a 1 px accent edge while focused. -->
+            <StaticResource x:Key="TextControlBackground" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="DoraRaisedBrush" />
+            <StaticResource x:Key="TextControlBorderBrush" ResourceKey="DoraClearBrush" />
+            <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="DoraOutlineBrush" />
+            <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="DoraClearBrush" />
+            <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+            <StaticResource x:Key="TextControlForeground" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="TextControlForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="TextControlForegroundFocused" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="TextControlForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForeground" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundPointerOver" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundFocused" ResourceKey="DoraFaintBrush" />
+            <StaticResource x:Key="TextControlPlaceholderForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+            <StaticResource x:Key="TextControlSelectionHighlightColor" ResourceKey="DoraAccentBrush" />
+            <StaticResource x:Key="TextControlButtonForeground" ResourceKey="DoraMutedBrush" />
+            <StaticResource x:Key="TextControlButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+            <StaticResource x:Key="TextControlButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
+
+            <!-- Suggestion lists (the address box): the menu surface. -->
+            <StaticResource x:Key="AutoSuggestBoxSuggestionsListBackground" ResourceKey="DoraOverlayBrush" />
+            <StaticResource x:Key="AutoSuggestBoxSuggestionsListBorderBrush" ResourceKey="DoraOverlayBorderBrush" />
+
+            <!-- Progress ring and other accent users. -->
+            <StaticResource x:Key="ProgressRingForegroundThemeBrush" ResourceKey="DoraAccentBrush" />
 
             <!-- The small checkmark at the start of rows in a multi-selection. -->
             <Style x:Key="DoraRowCheck" TargetType="Button">
@@ -62,7 +311,7 @@
             </Style>
 
             <!-- Flat, quiet button used in the sidebar and headers. -->
-            <Style x:Key="DoraQuietButton" TargetType="Button">
+            <Style x:Key="DoraQuietButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Foreground" Value="{StaticResource DoraMutedBrush}" />
@@ -70,6 +319,8 @@
                 <Setter Property="Padding" Value="10,0" />
                 <Setter Property="Height" Value="32" />
                 <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="FocusVisualPrimaryThickness" Value="1" />
+                <Setter Property="FocusVisualSecondaryThickness" Value="0" />
             </Style>
         </ResourceDictionary>
     </Application.Resources>

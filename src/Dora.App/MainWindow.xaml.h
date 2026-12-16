@@ -102,6 +102,8 @@ namespace winrt::Dora::implementation
         fire_and_forget OnPinDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnFilterTextChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
         void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnFilterGotFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnFilterLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnViewOptionClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnCreatedHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);

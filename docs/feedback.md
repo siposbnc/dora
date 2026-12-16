@@ -28,3 +28,10 @@
   - Done: in the list with a selection, Alt+Right opens Dora's menu at the first selected row. Elsewhere (nothing selected, typing a path) Alt+Right is still Forward; mouse button 5 is Forward too.
 - Right click shows a horizontal resize pointer until moved.
   - Done: the menu now opens 3 px away from the pointer, so the pointer is no longer on the menu's edge (checked: normal arrow after right-click).
+
+### Design (2026-12-16)
+- Utilize Claude Design at every UI and design choice. Menus/context menu/dropdowns/settings don't share the main window's design; unify the UI everywhere. The app needs a logo, without referencing Dora the Explorer (name only).
+  - Done: a Dora design system in Claude Design (https://claude.ai/artifact/1X1T77XtnqwUgRbLCctrDi): both themes' colour tokens, type scale, corners, shadows, guidelines and previews for Menu, Tooltip, Dialog, Button, TextField, Choice, FileRow, Tabs, plus the logo. See docs/design.md.
+  - Done: App.xaml now points every stock control at Dora's palette: all menus (item, empty-space, tab, pin, column, + and ... menus and their submenus) use a solid Dora surface instead of the grey acrylic, with Dora corners, muted icons, faint shortcuts and accent ticks. Settings uses Dora's card, section labels like PINNED, violet check boxes and radio buttons, a violet Save button. Tooltips, the address box's suggestion list, text fields and the Subfolders chip match too. Keyboard focus is a thin outline everywhere (no thick white box).
+  - Done: the logo is a folder whose front panel is a "D", in two violets. It's in the title bar and is the app icon in every Windows size (taskbar, Start, splash). Files: assets/logo; tools/make-icons.py makes the PNGs.
+  - Review: open each menu, Settings, a tooltip and the address suggestions in dark and light. The classic Windows menu stays Windows' own (it only follows dark/light).

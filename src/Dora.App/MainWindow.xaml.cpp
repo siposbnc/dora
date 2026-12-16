@@ -34,6 +34,15 @@ namespace winrt::Dora::implementation
 {
     namespace
     {
+        // A palette brush from App.xaml (recoloured in place by ApplyTheme).
+        Microsoft::UI::Xaml::Media::Brush dora_brush(wchar_t const* key)
+        {
+            return Microsoft::UI::Xaml::Application::Current().Resources().Lookup(winrt::box_value(key)).as<Microsoft::UI::Xaml::Media::Brush>();
+        }
+    }
+
+    namespace
+    {
         constexpr std::size_t max_closed_tabs = 25;
 
         double ms(std::chrono::steady_clock::duration d)
@@ -506,6 +515,7 @@ namespace winrt::Dora::implementation
                 item.Text(text);
                 FontIcon icon;
                 icon.Glyph(glyph);
+                icon.Foreground(dora_brush(L"DoraMutedBrush")); // menu icons are quieter than labels
                 item.Icon(icon);
                 item.Click([weak = get_weak(), action](auto&&, auto&&) {
                     if (auto self = weak.get()) action(*self);
@@ -1946,6 +1956,13 @@ namespace winrt::Dora::implementation
         menu.Items().Append(MenuFlyoutSeparator{});
         MenuFlyoutItem classic;
         classic.Text(L"Classic context menu");
+        classic.KeyboardAcceleratorTextOverride(L"Shift+F10");
+        {
+            FontIcon icon;
+            icon.Glyph(L"\uE8FD"); // a list: the long Windows menu
+            icon.Foreground(dora_brush(L"DoraMutedBrush"));
+            classic.Icon(icon);
+        }
         classic.Click([weak = get_weak(), screen, for_selection = !picked.empty()](auto&&, auto&&) {
             if (auto self = weak.get()) self->ShowClassicMenu(screen, for_selection);
         });
@@ -2297,6 +2314,7 @@ namespace winrt::Dora::implementation
             {
                 FontIcon icon;
                 icon.Glyph(glyph);
+                icon.Foreground(dora_brush(L"DoraMutedBrush")); // menu icons are quieter than labels
                 item.Icon(icon);
             }
             if (keys) item.KeyboardAcceleratorTextOverride(keys);
@@ -2379,6 +2397,7 @@ namespace winrt::Dora::implementation
             {
                 FontIcon icon;
                 icon.Glyph(glyph);
+                icon.Foreground(dora_brush(enabled ? L"DoraMutedBrush" : L"DoraDisabledBrush")); // menu icons are quieter than labels
                 item.Icon(icon);
             }
             if (keys) item.KeyboardAcceleratorTextOverride(keys);
@@ -3476,6 +3495,17 @@ namespace winrt::Dora::implementation
         ApplyFilter();
     }
 
+    // The search area shows a 1 px accent edge while its box has the keys (design system: TextField).
+    void MainWindow::OnFilterGotFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        SearchArea().BorderBrush(Application::Current().Resources().Lookup(box_value(L"DoraAccentBrush")).as<Media::Brush>());
+    }
+
+    void MainWindow::OnFilterLostFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        SearchArea().BorderBrush(Application::Current().Resources().Lookup(box_value(L"DoraClearBrush")).as<Media::Brush>());
+    }
+
     void MainWindow::OnFilterKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
     {
         using Windows::System::VirtualKey;
@@ -3830,6 +3860,7 @@ namespace winrt::Dora::implementation
             {
                 FontIcon icon;
                 icon.Glyph(glyph);
+                icon.Foreground(dora_brush(L"DoraMutedBrush")); // menu icons are quieter than labels
                 item.Icon(icon);
             }
             if (keys) item.KeyboardAcceleratorTextOverride(keys);
@@ -3886,6 +3917,7 @@ namespace winrt::Dora::implementation
             {
                 FontIcon icon;
                 icon.Glyph(glyph);
+                icon.Foreground(dora_brush(L"DoraMutedBrush")); // menu icons are quieter than labels
                 item.Icon(icon);
             }
             if (keys) item.KeyboardAcceleratorTextOverride(keys);
@@ -3962,7 +3994,16 @@ namespace winrt::Dora::implementation
             { L"DoraAccentFillStrongBrush", 0x269D8CFF, 0x266A55E6 },
             { L"DoraTrackBrush", 0xFF2A2A30, 0xFFD9D9E0 },
             { L"DoraCloseHoverBrush", 0xFF2A2A31, 0xFFDEDEE4 },
-            { L"DoraWarnBrush", 0xFFF2A65A, 0xFFD9822B },
+            { L"DoraWarnBrush", 0xFFF2A65A, 0xFFB86614 },
+            // Floating surfaces (menus, tooltips, suggestion lists) and dialogs; see App.xaml.
+            { L"DoraOverlayBrush", 0xFF202025, 0xFFFFFFFF },
+            { L"DoraOverlayBorderBrush", 0xFF33333B, 0xFFDCDCE3 },
+            { L"DoraOverlayHoverBrush", 0xFF2B2B32, 0xFFEFEFF4 },
+            { L"DoraOverlayPressedBrush", 0xFF323239, 0xFFE6E6ED },
+            { L"DoraAccentHoverBrush", 0xFFB0A2FF, 0xFF5B47D6 },
+            { L"DoraAccentPressedBrush", 0xFF8A78F5, 0xFF4F3CC4 },
+            { L"DoraOnAccentBrush", 0xFF141416, 0xFFFFFFFF },
+            { L"DoraSmokeBrush", 0x73000000, 0x33141416 },
         };
 
         Windows::UI::Color argb(std::uint32_t v)
@@ -4036,18 +4077,21 @@ namespace winrt::Dora::implementation
         dialog.CloseButtonText(L"Cancel");
         dialog.DefaultButton(ContentDialogButton::Primary);
 
+        // Section labels like the sidebar's PINNED / DRIVES (design system: Dialog).
         auto heading = [](wchar_t const* text) {
             TextBlock t;
             t.Text(text);
-            t.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
-            t.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
+            t.FontSize(11);
+            t.CharacterSpacing(60);
+            t.Foreground(dora_brush(L"DoraFaintBrush"));
+            t.Margin(ThicknessHelper::FromLengths(0, 14, 0, 2));
             return t;
         };
         StackPanel panel;
-        panel.Spacing(6);
+        panel.Spacing(2);
         panel.MinWidth(400);
 
-        panel.Children().Append(heading(L"When Dora starts"));
+        panel.Children().Append(heading(L"WHEN DORA STARTS"));
         RadioButtons start;
         for (auto text : { L"Open the tabs from last time", L"Open Home", L"Open This PC", L"Open this folder:" })
         {
@@ -4061,11 +4105,12 @@ namespace winrt::Dora::implementation
         folder.Text(m_startFolder);
         folder.PlaceholderText(L"D:\\Projects");
         folder.IsEnabled(m_startMode == 3);
-        folder.Margin(ThicknessHelper::FromLengths(28, 0, 0, 0));
+        folder.Margin(ThicknessHelper::FromLengths(28, 2, 0, 0));
+        folder.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
         start.SelectionChanged([folder, start](auto&&, auto&&) { folder.IsEnabled(start.SelectedIndex() == 3); });
         panel.Children().Append(folder);
 
-        panel.Children().Append(heading(L"Show"));
+        panel.Children().Append(heading(L"SHOW"));
         auto check = [&](wchar_t const* text, bool value) {
             CheckBox box;
             box.Content(box_value(text));
@@ -4077,7 +4122,7 @@ namespace winrt::Dora::implementation
         auto system = check(L"Protected system files", m_showSystem);
         auto extensions = check(L"File extensions", m_showExtensions);
 
-        panel.Children().Append(heading(L"Look"));
+        panel.Children().Append(heading(L"LOOK"));
         RadioButtons theme;
         for (auto text : { L"Same as Windows", L"Light", L"Dark" })
         {

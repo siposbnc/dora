@@ -1,3 +1,5 @@
+<img src="assets/logo/dora-wordmark.svg" alt="Dora" height="48">
+
 # Dora
 
 A fast, reliable, minimal replacement for the File Explorer window on Windows 11.
@@ -12,7 +14,9 @@ Personal project. Native C++20 · C++/WinRT · WinUI 3 · MSIX.
 - [Review notes](docs/review-notes.md): what changed lately and what to try
 - [Feedback](docs/feedback.md): your feedback items and their status
 - [Benchmarks](docs/benchmarks.md): measurement plan (deferred)
-- UI mockup: Claude Design canvas (private): https://claude.ai/artifact/B5QVYrLFmeLxP1eqyY4DVE
+- [Design](docs/design.md): the design system (tokens, components, the mark) and how the app applies it
+- Design system in Claude Design (private): https://claude.ai/artifact/1X1T77XtnqwUgRbLCctrDi
+- First UI mockup (private): https://claude.ai/artifact/B5QVYrLFmeLxP1eqyY4DVE
 
 ## Building
 
