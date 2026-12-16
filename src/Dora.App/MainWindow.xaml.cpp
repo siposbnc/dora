@@ -2988,6 +2988,11 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnListDragOver(IInspectable const& sender, DragEventArgs const& args)
     {
+        if (m_ownDrag && m_dragCancelled)
+        {
+            args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
+            return;
+        }
         if (IsOtherList(sender))
         {
             OtherPaneDragOver(args);
@@ -3023,6 +3028,7 @@ namespace winrt::Dora::implementation
     {
         DragHoverEnd();
         HideDropHighlight();
+        if (m_ownDrag && m_dragCancelled) return; // Esc was pressed
         if (IsOtherList(sender))
         {
             // Into the folder the other pane shows.
@@ -3156,12 +3162,18 @@ namespace winrt::Dora::implementation
         if (!m_dragReady || (::GetAsyncKeyState(button) & 0x8000) == 0) co_return;
         try
         {
-            co_await source.StartDragAsync(point);
+            m_dragCancelled = false;
+            auto operation = source.StartDragAsync(point);
+            m_dragOperation = operation;
+            co_await operation;
         }
         catch (...)
         {
+            // Cancelled (Esc) or failed: nothing was dropped.
         }
         // The drag is over, wherever it ended: stop watching modifier keys, put the row back.
+        m_dragOperation = nullptr;
+        m_dragCancelled = false;
         m_ownDrag = false;
         m_dragOverCount = 0;
         if (m_dragKeyTimer) m_dragKeyTimer.Stop();
@@ -3229,6 +3241,11 @@ namespace winrt::Dora::implementation
         });
         element.DragOver([this, target](IInspectable const&, DragEventArgs const& args) {
             using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+            if (m_ownDrag && m_dragCancelled)
+            {
+                args.AcceptedOperation(Op::None);
+                return;
+            }
             if (!args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
             {
                 args.AcceptedOperation(Op::None);
@@ -3254,6 +3271,7 @@ namespace winrt::Dora::implementation
             DragHoverEnd();
             highlight(sender.as<UIElement>(), false);
             stop();
+            if (m_ownDrag && m_dragCancelled) return; // Esc was pressed
             const auto plan = PlanDropTo(target(), args.Modifiers());
             if (plan.valid) DropAsync(args, plan);
         });
@@ -3274,6 +3292,15 @@ namespace winrt::Dora::implementation
             m_dragKeyTimer.Tick([weak = get_weak(), keys](auto&&, auto&&) {
                 auto self = weak.get();
                 if (!self) return;
+                if (self->m_ownDrag && !self->m_dragCancelled && (::GetAsyncKeyState(VK_ESCAPE) & 0x8000))
+                {
+                    // Esc: cancel the drag. Cancelling the operation ends it; should Windows keep its
+                    // drag loop running anyway, every target in Dora now refuses the drop.
+                    self->m_dragCancelled = true;
+                    self->HideDropHighlight();
+                    if (auto operation = std::exchange(self->m_dragOperation, nullptr)) operation.Cancel();
+                    return;
+                }
                 const int now = keys();
                 if (now == self->m_dragKeys) return;
                 self->m_dragKeys = now;

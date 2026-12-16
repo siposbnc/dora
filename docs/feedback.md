@@ -21,7 +21,7 @@
   - Done: after ~180 ms of holding still, the drag starts and the image appears without moving. A slow click that never moves does nothing (no accidental drop/duplicate).
 - Pressing Ctrl/Shift doesn't change the drag action.
   - Done: Ctrl = copy, Shift = move, read straight from the keyboard; the change shows immediately, even without moving the mouse (verified with Ctrl while holding still: "+" badge and dashed outline, and the file was copied).
-  - Known limit: Esc does not cancel a drag that started in Dora (WinUI's drag has no cancel). Let go somewhere harmless instead. Looking for a fix.
+  - Esc now cancels a drag that started in Dora (fixed later): the drag image goes away at once and nothing is dropped. Verified by pressing Esc over a valid target and letting go there.
 
 ### Context Menu
 - Alt+Right arrow should open the context menu on the selected item.

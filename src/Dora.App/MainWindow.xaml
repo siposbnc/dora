@@ -76,6 +76,7 @@
             <KeyboardAccelerator Key="F5" Invoked="OnRefreshAccelerator" />
             <KeyboardAccelerator Key="L" Modifiers="Control" Invoked="OnEditPathAccelerator" />
             <KeyboardAccelerator Key="D" Modifiers="Menu" Invoked="OnEditPathAccelerator" />
+            <KeyboardAccelerator Key="F4" Invoked="OnEditPathAccelerator" />
             <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindAccelerator" />
             <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnFindAccelerator" />
             <KeyboardAccelerator Key="T" Modifiers="Control" Invoked="OnNewTabAccelerator" />

@@ -375,6 +375,8 @@ namespace winrt::Dora::implementation
         std::int32_t m_pane = 0;                               // active pane (= its column)
         bool m_dual = false;                                   // two panes
         TabPtr m_nextActive;                                   // CloseTab: the tab to show next
+        Windows::Foundation::IAsyncOperation<Windows::ApplicationModel::DataTransfer::DataPackageOperation> m_dragOperation{ nullptr };
+        bool m_dragCancelled = false;                          // Esc during our own drag
 
         std::vector<TabPtr> m_tabs;
         TabPtr m_active;
