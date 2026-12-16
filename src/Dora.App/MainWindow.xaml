@@ -171,7 +171,12 @@
             </ScrollViewer>
 
             <!-- Content card -->
-            <Grid Grid.Column="1" Margin="0,0,8,8" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}">
+            <Grid x:Name="Card" Grid.Column="1" Margin="0,0,8,8" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}">
+                <!-- Column 1 is the second pane (width 0 with one pane). -->
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="0" />
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -187,7 +192,7 @@
                 </Grid.Resources>
 
                 <!-- Header: back/forward, path as heading -->
-                <Grid Grid.Row="0" Padding="24,20,24,12" ColumnSpacing="16">
+                <Grid Grid.Row="0" Grid.ColumnSpan="2" Padding="24,20,24,12" ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
@@ -272,6 +277,7 @@
                                         <RadioMenuFlyoutItem x:Name="ViewMediumItem" Text="Medium icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
                                         <RadioMenuFlyoutItem x:Name="ViewLargeItem" Text="Large icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+2" Click="OnViewModeClick" Tag="3" />
                                     </MenuFlyoutSubItem>
+                                    <ToggleMenuFlyoutItem x:Name="TwoPanesItem" Text="Two panes" KeyboardAcceleratorTextOverride="F6" Click="OnTwoPanesClick" />
                                     <MenuFlyoutSubItem Text="Sort by">
                                         <MenuFlyoutItem Text="Name" Click="OnSortMenuClick" Tag="0" />
                                         <MenuFlyoutItem Text="Date modified" Click="OnSortMenuClick" Tag="1" />
@@ -459,6 +465,48 @@
                     </ListView.ItemTemplate>
                 </ListView>
 
+                <!-- Second pane (two panes side by side; F6 switches). Same behaviour as the first;
+                     templates and styles are set in code (ApplyView). -->
+                <ListView x:Name="FileList2" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" KeyboardAcceleratorPlacementMode="Hidden"
+                          Padding="12,0,12,4" SelectionMode="Extended" IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped"
+                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
+                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop"
+                          ContainerContentChanging="OnContainerContentChanging">
+                    <ListView.KeyboardAccelerators>
+                        <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnCopyAccelerator" />
+                        <KeyboardAccelerator Key="X" Modifiers="Control" Invoked="OnCutAccelerator" />
+                        <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnPasteAccelerator" />
+                        <KeyboardAccelerator Key="Delete" Invoked="OnDeleteAccelerator" />
+                        <KeyboardAccelerator Key="Delete" Modifiers="Shift" Invoked="OnDeleteAccelerator" />
+                        <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="OnCopyPathAccelerator" />
+                        <KeyboardAccelerator Key="Enter" Modifiers="Menu" Invoked="OnPropertiesAccelerator" />
+                        <KeyboardAccelerator Key="N" Modifiers="Control,Shift" Invoked="OnNewFolderAccelerator" />
+                        <KeyboardAccelerator Key="F2" Invoked="OnRenameAccelerator" />
+                    </ListView.KeyboardAccelerators>
+                    <ListView.Resources>
+                        <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraHoverBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraSelectionBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraSelectionHoverBrush" />
+                        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraSelectionHoverBrush" />
+                        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                    </ListView.Resources>
+                </ListView>
+
+                <!-- Two panes: a line between them, the other pane's folder name where the active
+                     pane has its column labels, its message, and its outline while files are
+                     dragged onto it. -->
+                <Border x:Name="PaneDivider" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Width="1" HorizontalAlignment="Left"
+                        Margin="0,6,0,6" Background="{StaticResource DoraDividerBrush}" Opacity="0.5" Visibility="Collapsed" />
+                <TextBlock x:Name="OtherPaneLabel" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="30,4,30,8"
+                           FontSize="12" Foreground="{StaticResource DoraFaintBrush}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" ToolTipService.ToolTip="F6 switches panes" />
+                <TextBlock x:Name="OtherMessage" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
+                           MaxWidth="320" TextAlignment="Center" IsHitTestVisible="False" />
+                <Border x:Name="OtherDropOutline" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" Margin="6,2,6,4"
+                        CornerRadius="10" BorderThickness="1.5" BorderBrush="{StaticResource DoraAccentBrush}"
+                        Background="{StaticResource DoraAccentFillBrush}" IsHitTestVisible="False" />
+
                 <!-- The drag image (icon + name, a stack with a count for several items). Kept off-screen
                      and rendered to a bitmap for the drag; see PrepareDragAsync. -->
                 <Canvas Grid.Row="2" IsHitTestVisible="False">
@@ -523,7 +571,7 @@
                            MaxWidth="420" TextAlignment="Center" />
 
                 <!-- Footer: counts, selection, timings -->
-                <Grid Grid.Row="3" Padding="30,10,30,14" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
+                <Grid Grid.Row="3" Grid.ColumnSpan="2" Padding="30,10,30,14" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
                       CornerRadius="0,0,14,14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />

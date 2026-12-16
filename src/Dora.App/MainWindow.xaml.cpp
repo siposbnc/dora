@@ -225,8 +225,10 @@ namespace winrt::Dora::implementation
         // 32 px source icons on scaled displays (downscaled crisply), 16 px at 100%.
         HWND hwnd{};
         m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
-        m_source = make_self<app::FileListSource>(hwnd && ::GetDpiForWindow(hwnd) > 96);
-        FileList().ItemsSource(m_source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
+        for (auto& source : m_sources) source = make_self<app::FileListSource>(hwnd && ::GetDpiForWindow(hwnd) > 96);
+        m_source = m_sources[0];
+        FileList().ItemsSource(m_sources[0].as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
+        FileList2().ItemsSource(m_sources[1].as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
         LoadSettings();
         ApplyTheme();
@@ -276,17 +278,30 @@ namespace winrt::Dora::implementation
         PinDropZone().DragEnter([this](IInspectable const&, DragEventArgs const& args) { FetchDragSources(args.DataView()); });
         LoadDrivesAsync();
 
-        // Drag selection. handledEventsToo: the rows handle pointer input themselves.
-        FileList().AddHandler(UIElement::PointerPressedEvent(),
-                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerPressed }), true);
-        FileList().AddHandler(UIElement::PointerMovedEvent(),
-                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
-        FileList().AddHandler(UIElement::PointerReleasedEvent(),
-                              box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
-        FileList().PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
-        // Preview (before the list): the list would otherwise turn Enter into "select only the
-        // focused row" before we open the selection.
-        FileList().PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
+        // Both panes' lists. handledEventsToo: the rows handle pointer input themselves.
+        for (auto const& list : { FileList(), FileList2() })
+        {
+            list.AddHandler(UIElement::PointerPressedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerPressed }), true);
+            list.AddHandler(UIElement::PointerMovedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
+            list.AddHandler(UIElement::PointerReleasedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
+            list.PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
+            // Preview (before the list): the list would otherwise turn Enter into "select only the
+            // focused row" before we open the selection.
+            list.PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
+            list.GotFocus([this](IInspectable const& sender, auto&&) {
+                // Tab into the other pane makes it active (focus moving there by itself, e.g. when
+                // the active list's rows are replaced, does not).
+                if (IsOtherList(sender) && (::GetKeyState(VK_TAB) & 0x8000)) SwitchPane(1 - m_pane);
+                UpdateFocusVisual();
+            });
+            list.DragLeave([this](auto&&, auto&&) {
+                DragHoverEnd();
+                HideDropHighlight();
+            });
+            list.LostFocus([this](auto&&, auto&&) {
+                m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
+            });
+        }
         FocusSink().KeyDown([this](IInspectable const&, KeyRoutedEventArgs const& args) {
             // Empty folder: only going up makes sense.
             const auto key = args.Key();
@@ -297,14 +312,17 @@ namespace winrt::Dora::implementation
                 args.Handled(true);
             }
         });
-        FileList().GotFocus([this](auto&&, auto&&) { UpdateFocusVisual(); });
-        FileList().DragLeave([this](auto&&, auto&&) {
-            DragHoverEnd();
-            HideDropHighlight();
-        });
-        FileList().LostFocus([this](auto&&, auto&&) {
-            m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
-        });
+        {
+            // F6: two panes (if not yet), then switch between them.
+            Input::KeyboardAccelerator f6;
+            f6.Key(Windows::System::VirtualKey::F6);
+            f6.Invoked([this](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
+                if (!m_dual) EnableTwoPanes();
+                else SwitchPane(1 - m_pane);
+                args.Handled(true);
+            });
+            Root().KeyboardAccelerators().Append(f6);
+        }
 
         // Type-ahead selection: letters typed anywhere outside a text box pick a row.
         Root().AddHandler(UIElement::CharacterReceivedEvent(),
@@ -347,6 +365,22 @@ namespace winrt::Dora::implementation
         m_useSession = !m_exitAfterLoad && !m_sessionFile.empty();
         if (m_useSession && m_startMode == 0) RestoreSession(start);
         else AddTab(start.empty() ? StartLocation() : start, m_startSort, true);
+        bool two_panes = false;
+        try
+        {
+            auto two = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"twoPanes");
+            two_panes = m_useSession && two && unbox_value<bool>(two);
+        }
+        catch (...)
+        {
+        }
+        if (two_panes)
+        {
+            // Once the window is up and the restored tab is current.
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+                if (auto self = weak.get()) self->EnableTwoPanes();
+            });
+        }
     }
 
     void MainWindow::ConfigureWindow()
@@ -750,6 +784,8 @@ namespace winrt::Dora::implementation
         }
 
         tab->stop.request_stop();
+        m_nextActive = nullptr;
+        ReleasePaneOf(tab); // two panes: a pane showing it gets another tab
         auto items = Tabs().TabItems();
         std::uint32_t index = 0;
         const bool found = items.IndexOf(tab->item, index);
@@ -761,7 +797,14 @@ namespace winrt::Dora::implementation
         m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), tab), m_tabs.end());
         if (found) items.RemoveAt(index);
 
-        if (was_active && items.Size() > 0)
+        if (was_active && m_nextActive)
+        {
+            auto next = std::exchange(m_nextActive, nullptr);
+            m_active = nullptr; // the closed tab must not count as current
+            if (next->item) Tabs().SelectedItem(next->item);
+            if (m_active != next) ActivateTab(next);
+        }
+        else if (was_active && items.Size() > 0)
         {
             // Removing the selected item may or may not make TabView select a neighbour (and raise
             // SelectionChanged). Either way, make sure the tab that ends up selected is the active one.
@@ -823,8 +866,14 @@ namespace winrt::Dora::implementation
     void MainWindow::ActivateTab(TabPtr const& tab)
     {
         if (!tab || tab == m_active) return;
+        if (m_dual && tab == m_paneTabs[1 - m_pane])
+        {
+            SwitchPane(1 - m_pane); // already on screen in the other pane
+            return;
+        }
         if (m_active) m_active->first_visible = FirstVisibleIndex();
         m_active = tab;
+        m_paneTabs[m_pane] = tab;
         HidePathBox();
         ShowActiveTab();
         if (tab->generation == 0) StartLoad(tab); // first time this tab is shown (e.g. restored at start-up)
@@ -978,7 +1027,7 @@ namespace winrt::Dora::implementation
         // Until the new folder arrives, the old rows stay visible but dimmed, so a fast folder
         // swaps in without a blank flash. If it takes longer, the busy timer clears them.
         tab.stale = true;
-        FileList().Opacity(0.4);
+        List().Opacity(0.4);
         UpdateTabHeader(tab);
         UpdateHeader();
         StartLoad(m_active);
@@ -1023,7 +1072,7 @@ namespace winrt::Dora::implementation
                 if (t == self->m_active)
                 {
                     self->m_source->Reset(t->entries, t->path);
-                    self->FileList().Opacity(1.0);
+                    self->List().Opacity(1.0);
                     self->UpdateCounts();
                 }
             }
@@ -1056,7 +1105,7 @@ namespace winrt::Dora::implementation
                 {
                     self->ShowMessage(network_host(t->path) + L" isn't answering. Press F5 to try again.");
                     self->TimingText().Text(L"");
-                    self->FileList().Opacity(1.0);
+                    self->List().Opacity(1.0);
                 }
             });
             tab->timeout_timer.Start();
@@ -1244,7 +1293,7 @@ namespace winrt::Dora::implementation
             // Live update: keep what the person sees and has selected, matched by name, since
             // indices shift when files come and go.
             std::vector<std::wstring> selected;
-            for (auto const& range : FileList().SelectedRanges())
+            for (auto const& range : List().SelectedRanges())
             {
                 for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
                 {
@@ -1266,9 +1315,9 @@ namespace winrt::Dora::implementation
             {
                 if (!top.empty() && !top_index && same_path(entries[i].name, top)) top_index = i;
                 if (std::binary_search(selected.begin(), selected.end(), entries[i].name))
-                    FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ static_cast<std::int32_t>(i), 1 });
+                    List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ static_cast<std::int32_t>(i), 1 });
             }
-            if (top_index) FileList().ScrollIntoView(m_source->GetAt(*top_index), ScrollIntoViewAlignment::Leading);
+            if (top_index) List().ScrollIntoView(m_source->GetAt(*top_index), ScrollIntoViewAlignment::Leading);
             if (!tab->select_after_load.empty())
             {
                 // e.g. a folder just made with New folder: select only it and bring it into view.
@@ -1277,7 +1326,7 @@ namespace winrt::Dora::implementation
                 if (tab->rename_after_load)
                 {
                     tab->rename_after_load = false;
-                    BeginRename(FileList().SelectedIndex());
+                    BeginRename(List().SelectedIndex());
                 }
             }
             UpdateCounts();
@@ -1288,12 +1337,13 @@ namespace winrt::Dora::implementation
         {
             tab->entries = std::move(snapshot); // inactive tab: just keep it current
             tab->loaded = true;
+            if (m_dual && tab == m_paneTabs[1 - m_pane]) RefreshOtherPane();
             return;
         }
 
         tab->entries = std::move(snapshot);
         tab->stale = false;
-        if (tab == m_active) FileList().Opacity(1.0);
+        if (tab == m_active) List().Opacity(1.0);
         if (complete)
         {
             tab->loaded = true;
@@ -1306,7 +1356,11 @@ namespace winrt::Dora::implementation
             tab->first_shown = true;
             Log(L"first\t%s\tfirst_ms=%.1f\n", tab->path.c_str(), ms(clock::now() - tab->load_start));
         }
-        if (tab != m_active) return; // shown when the tab is selected
+        if (tab != m_active)
+        {
+            if (m_dual && tab == m_paneTabs[1 - m_pane]) RefreshOtherPane(); // on screen in the other pane
+            return; // otherwise shown when the tab is selected
+        }
 
         m_source->Reset(VisibleEntries(*tab), tab->path);
         ShowMessage(complete && tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
@@ -1331,7 +1385,7 @@ namespace winrt::Dora::implementation
         UpdateSortArrows();
         UpdateCounts();
         TimingText().Text(tab.timing);
-        FileList().Opacity(tab.stale ? 0.4 : 1.0);
+        List().Opacity(tab.stale ? 0.4 : 1.0);
         SetBusy(tab, tab.busy); // refresh the "Loading…" panel for this tab
         if (tab.error != 0) ShowMessage(error_text(tab.error));
         else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
@@ -1345,7 +1399,7 @@ namespace winrt::Dora::implementation
                                         if (!self || self->m_active != t) return;
                                         if (static_cast<std::uint32_t>(index) < self->m_source->Size())
                                         {
-                                            self->FileList().ScrollIntoView(self->m_source->GetAt(static_cast<std::uint32_t>(index)),
+                                            self->List().ScrollIntoView(self->m_source->GetAt(static_cast<std::uint32_t>(index)),
                                                                             ScrollIntoViewAlignment::Leading);
                                         }
                                     });
@@ -1540,7 +1594,7 @@ namespace winrt::Dora::implementation
         std::size_t selected = 0;
         std::size_t selected_files = 0;
         std::uint64_t bytes = 0;
-        for (auto const& range : FileList().SelectedRanges())
+        for (auto const& range : List().SelectedRanges())
         {
             for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
             {
@@ -1575,8 +1629,8 @@ namespace winrt::Dora::implementation
         {
             if (same_path((*entries)[i].name, name))
             {
-                FileList().SelectedIndex(static_cast<std::int32_t>(i));
-                FileList().ScrollIntoView(m_source->GetAt(i));
+                List().SelectedIndex(static_cast<std::int32_t>(i));
+                List().ScrollIntoView(m_source->GetAt(i));
                 return;
             }
         }
@@ -1584,15 +1638,15 @@ namespace winrt::Dora::implementation
 
     std::int32_t MainWindow::FirstVisibleIndex()
     {
-        if (auto panel = FileList().ItemsPanelRoot().try_as<ItemsStackPanel>()) return panel.FirstVisibleIndex();
-        if (auto grid = FileList().ItemsPanelRoot().try_as<ItemsWrapGrid>()) return grid.FirstVisibleIndex();
+        if (auto panel = List().ItemsPanelRoot().try_as<ItemsStackPanel>()) return panel.FirstVisibleIndex();
+        if (auto grid = List().ItemsPanelRoot().try_as<ItemsWrapGrid>()) return grid.FirstVisibleIndex();
         return 0;
     }
 
     void MainWindow::OpenSelected()
     {
         std::vector<core::FileEntry const*> picked;
-        for (auto const& range : FileList().SelectedRanges())
+        for (auto const& range : List().SelectedRanges())
         {
             for (auto i = range.FirstIndex(); i <= range.LastIndex() && picked.size() < 16; ++i)
             {
@@ -1814,7 +1868,7 @@ namespace winrt::Dora::implementation
         if (!m_active || !m_hwnd) return;
 
         auto is_selected = [this](std::int32_t index) {
-            for (auto const& range : FileList().SelectedRanges())
+            for (auto const& range : List().SelectedRanges())
             {
                 if (index >= range.FirstIndex() && index <= range.LastIndex()) return true;
             }
@@ -1827,10 +1881,10 @@ namespace winrt::Dora::implementation
         {
             if (auto container = node.try_as<ListViewItem>())
             {
-                index = FileList().IndexFromContainer(container);
+                index = List().IndexFromContainer(container);
                 break;
             }
-            if (node == FileList()) break;
+            if (node == List()) break;
         }
 
         Windows::Foundation::Point where{};
@@ -1840,17 +1894,17 @@ namespace winrt::Dora::implementation
         {
             // Explorer behaviour: right-clicking an unselected row selects just it; right-clicking
             // empty space clears the selection and shows the folder's own menu.
-            if (index >= 0 && !is_selected(index)) FileList().SelectedIndex(index);
-            if (index < 0) FileList().SelectedIndex(-1);
+            if (index >= 0 && !is_selected(index)) List().SelectedIndex(index);
+            if (index < 0) List().SelectedIndex(-1);
             ::GetCursorPos(&screen);
         }
         else
         {
             // Shift+F10 / Menu key: open at the first selected row (or the list's corner).
-            UIElement anchor = FileList();
-            for (auto const& range : FileList().SelectedRanges())
+            UIElement anchor = List();
+            for (auto const& range : List().SelectedRanges())
             {
-                if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
+                if (auto c = List().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
                 break;
             }
             const auto p = anchor.TransformToVisual(Root()).TransformPoint({ 24, 24 });
@@ -1870,7 +1924,7 @@ namespace winrt::Dora::implementation
         Windows::Foundation::Point at{};
         if (by_mouse)
         {
-            args.TryGetPosition(FileList(), at);
+            args.TryGetPosition(List(), at);
             // A few pixels off the pointer: right on the menu's edge, Windows shows a resize cursor.
             at.X += 3;
             at.Y += 3;
@@ -1898,23 +1952,23 @@ namespace winrt::Dora::implementation
         Primitives::FlyoutShowOptions options;
         options.Position(list_point);
         options.ShowMode(Primitives::FlyoutShowMode::Standard);
-        menu.ShowAt(FileList(), options);
+        menu.ShowAt(List(), options);
     }
 
     void MainWindow::ShowDoraMenuAtSelection()
     {
         // Keyboard: open at the first selected row (or the list's corner).
-        UIElement anchor = FileList();
-        for (auto const& range : FileList().SelectedRanges())
+        UIElement anchor = List();
+        for (auto const& range : List().SelectedRanges())
         {
-            if (auto c = FileList().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
+            if (auto c = List().ContainerFromIndex(range.FirstIndex()).try_as<UIElement>()) anchor = c;
             break;
         }
         const auto p = anchor.TransformToVisual(Root()).TransformPoint({ 48, 24 });
         const double scale = Root().XamlRoot().RasterizationScale();
         POINT screen{ static_cast<LONG>(p.X * scale), static_cast<LONG>(p.Y * scale) };
         ::ClientToScreen(m_hwnd, &screen);
-        ShowDoraMenu(screen, anchor.TransformToVisual(FileList()).TransformPoint({ 48, 24 }));
+        ShowDoraMenu(screen, anchor.TransformToVisual(List()).TransformPoint({ 48, 24 }));
     }
 
     // ---- address box: paths, fragments ("d de dor") and suggestions ----------------------------
@@ -2115,17 +2169,17 @@ namespace winrt::Dora::implementation
     {
         // In the list with something selected, Alt+Right opens the item menu (feedback.md);
         // anywhere else it stays Forward (mouse button 5 is Forward too).
-        auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<DependencyObject>();
+        auto focused = Input::FocusManager::GetFocusedElement(List().XamlRoot()).try_as<DependencyObject>();
         bool in_list = false;
         for (auto node = focused; node; node = Media::VisualTreeHelper::GetParent(node))
         {
-            if (node == FileList())
+            if (node == List())
             {
                 in_list = true;
                 break;
             }
         }
-        if (in_list && FileList().SelectedRanges().Size() > 0)
+        if (in_list && List().SelectedRanges().Size() > 0)
         {
             ShowDoraMenuAtSelection();
             args.Handled(true);
@@ -2198,7 +2252,7 @@ namespace winrt::Dora::implementation
     std::vector<core::FileEntry> MainWindow::SelectedEntries()
     {
         std::vector<core::FileEntry> picked;
-        for (auto const& range : FileList().SelectedRanges())
+        for (auto const& range : List().SelectedRanges())
         {
             for (auto i = range.FirstIndex(); i <= range.LastIndex(); ++i)
             {
@@ -2220,7 +2274,7 @@ namespace winrt::Dora::implementation
         // Checkmarks only make sense when more than one row is selected.
         std::vector<std::pair<std::int32_t, std::int32_t>> ranges;
         std::int64_t count = 0;
-        for (auto const& range : FileList().SelectedRanges())
+        for (auto const& range : List().SelectedRanges())
         {
             ranges.emplace_back(range.FirstIndex(), range.LastIndex());
             count += static_cast<std::int64_t>(range.Length());
@@ -2265,7 +2319,7 @@ namespace winrt::Dora::implementation
         add(items, L"Copy", L"\uE8C8", L"Ctrl+C", [](MainWindow& w) { w.CopySelection(false); });
         add(items, L"Delete", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(false); });
         if (single)
-            add(items, L"Rename", L"\uE8AC", L"F2", [](MainWindow& w) { w.BeginRename(w.FileList().SelectedIndex()); });
+            add(items, L"Rename", L"\uE8AC", L"F2", [](MainWindow& w) { w.BeginRename(w.List().SelectedIndex()); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
         if (single_folder)
@@ -2501,8 +2555,8 @@ namespace winrt::Dora::implementation
         {
             if (auto container = node.try_as<ListViewItem>())
             {
-                const auto index = FileList().IndexFromContainer(container);
-                if (index >= 0) FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ index, 1 });
+                const auto index = List().IndexFromContainer(container);
+                if (index >= 0) List().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ index, 1 });
                 return;
             }
         }
@@ -2544,7 +2598,7 @@ namespace winrt::Dora::implementation
     ScrollViewer MainWindow::ListScroller()
     {
         if (m_scroller) return m_scroller;
-        std::vector<DependencyObject> stack{ FileList() };
+        std::vector<DependencyObject> stack{ List() };
         while (!stack.empty())
         {
             auto node = stack.back();
@@ -2556,12 +2610,13 @@ namespace winrt::Dora::implementation
         return nullptr;
     }
 
-    void MainWindow::OnListPointerPressed(IInspectable const&, PointerRoutedEventArgs const& args)
+    void MainWindow::OnListPointerPressed(IInspectable const& sender, PointerRoutedEventArgs const& args)
     {
-        const auto point = args.GetCurrentPoint(FileList());
+        if (IsOtherList(sender)) SwitchPane(1 - m_pane); // a click in the other pane makes it the active one
+        const auto point = args.GetCurrentPoint(List());
         if (!point.Properties().IsLeftButtonPressed()) return;
         // Not when the press is on a row's checkmark, the scrollbar, or the header.
-        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != FileList();
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != List();
              node = Media::VisualTreeHelper::GetParent(node))
         {
             if (node.try_as<Button>() || node.try_as<Primitives::ScrollBar>()) return;
@@ -2579,12 +2634,12 @@ namespace winrt::Dora::implementation
         // Pressed on a row? Holding still for a moment picks it up for a file drag.
         m_pressIndex = -1;
         m_dragArmed = false;
-        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != FileList();
+        for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != List();
              node = Media::VisualTreeHelper::GetParent(node))
         {
             if (auto container = node.try_as<ListViewItem>())
             {
-                m_pressIndex = FileList().IndexFromContainer(container);
+                m_pressIndex = List().IndexFromContainer(container);
                 break;
             }
         }
@@ -2594,7 +2649,7 @@ namespace winrt::Dora::implementation
             m_quietCursor = false;
             // Focus follows the pressed row right away: a drag never delivers the click that would
             // move it, which left the keyboard outline on the previously focused row.
-            if (auto row = FileList().ContainerFromIndex(m_pressIndex).try_as<Control>()) row.Focus(FocusState::Pointer);
+            if (auto row = List().ContainerFromIndex(m_pressIndex).try_as<Control>()) row.Focus(FocusState::Pointer);
             if (!m_holdTimer)
             {
                 m_holdTimer = m_dispatcher.CreateTimer();
@@ -2624,7 +2679,7 @@ namespace winrt::Dora::implementation
     void MainWindow::OnListPointerMoved(IInspectable const&, PointerRoutedEventArgs const& args)
     {
         if (!m_marqueeArmed) return;
-        const auto point = args.GetCurrentPoint(FileList());
+        const auto point = args.GetCurrentPoint(List());
         if (!point.Properties().IsLeftButtonPressed())
         {
             EndMarquee();
@@ -2641,12 +2696,12 @@ namespace winrt::Dora::implementation
 
             if (m_holdTimer) m_holdTimer.Stop();
             m_marqueeActive = true;
-            FileList().CapturePointer(args.Pointer());
+            List().CapturePointer(args.Pointer());
             // Ctrl+drag adds to what was selected before; a plain drag starts a new selection.
             m_marqueeBase.clear();
             if (m_marqueeAdditive)
             {
-                for (auto const& r : FileList().SelectedRanges()) m_marqueeBase.emplace_back(r.FirstIndex(), r.LastIndex());
+                for (auto const& r : List().SelectedRanges()) m_marqueeBase.emplace_back(r.FirstIndex(), r.LastIndex());
             }
             Marquee().Visibility(Visibility::Visible);
             if (!m_autoScroll)
@@ -2657,7 +2712,7 @@ namespace winrt::Dora::implementation
                     auto self = weak.get();
                     if (!self || !self->m_marqueeActive) return;
                     // Near the top/bottom edge: scroll, faster the further out the pointer is.
-                    const double height = self->FileList().ActualHeight();
+                    const double height = self->List().ActualHeight();
                     const double y = self->m_marqueeLast.Y;
                     double step = 0;
                     if (y < 24) step = -std::min(60.0, 24 - y + 6);
@@ -2687,9 +2742,9 @@ namespace winrt::Dora::implementation
                 auto self = weak.get();
                 if (!self) return;
                 const auto count = static_cast<std::int32_t>(self->m_source->Size());
-                const auto selected = self->FileList().SelectedIndex();
+                const auto selected = self->List().SelectedIndex();
                 const auto index = selected >= 0 ? selected : (count > 0 ? 0 : -1);
-                auto row = index >= 0 ? self->FileList().ContainerFromIndex(index).try_as<Control>() : nullptr;
+                auto row = index >= 0 ? self->List().ContainerFromIndex(index).try_as<Control>() : nullptr;
                 if (!row)
                 {
                     self->FocusList();
@@ -2702,7 +2757,7 @@ namespace winrt::Dora::implementation
         }
         if (m_marqueeActive)
         {
-            FileList().ReleasePointerCapture(args.Pointer());
+            List().ReleasePointerCapture(args.Pointer());
             args.Handled(true);
         }
         EndMarquee();
@@ -2730,7 +2785,7 @@ namespace winrt::Dora::implementation
 
         // Draw it (viewport coordinates; clipped to the list area by the overlay canvas).
         const double top_view = std::max(0.0, top_content - offset);
-        const double bottom_view = std::min(FileList().ActualHeight(), bottom_content - offset);
+        const double bottom_view = std::min(List().ActualHeight(), bottom_content - offset);
         Canvas::SetLeft(Marquee(), left);
         Canvas::SetTop(Marquee(), top_view);
         Marquee().Width(std::max(1.0, right - left));
@@ -2749,15 +2804,15 @@ namespace winrt::Dora::implementation
             const std::pair<std::int32_t, std::int32_t> key{ r0 * 4096 + c0, r1 * 4096 + c1 };
             if (key == m_marqueeRange) return;
             m_marqueeRange = key;
-            FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
+            List().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
             for (auto const& [a, b] : m_marqueeBase)
-                FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
+                List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
             for (auto r = r0; r <= r1; ++r)
             {
                 const auto first_index = r * layout.columns + c0;
                 if (first_index >= count) break;
                 const auto last_index = std::min(r * layout.columns + c1, count - 1);
-                FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first_index, static_cast<std::uint32_t>(last_index - first_index + 1) });
+                List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first_index, static_cast<std::uint32_t>(last_index - first_index + 1) });
             }
             return;
         }
@@ -2769,15 +2824,15 @@ namespace winrt::Dora::implementation
         if (std::pair{ first, last } == m_marqueeRange) return;
         m_marqueeRange = { first, last };
 
-        FileList().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
+        List().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
         for (auto const& [a, b] : m_marqueeBase)
-            FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
-        FileList().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first, static_cast<std::uint32_t>(last - first + 1) });
+            List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
+        List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first, static_cast<std::uint32_t>(last - first + 1) });
     }
 
     bool MainWindow::IsSelected(std::int32_t index)
     {
-        for (auto const& range : FileList().SelectedRanges())
+        for (auto const& range : List().SelectedRanges())
         {
             if (index >= range.FirstIndex() && index <= range.LastIndex()) return true;
         }
@@ -2801,7 +2856,7 @@ namespace winrt::Dora::implementation
     void MainWindow::SetPressedRowLifted(bool lifted)
     {
         if (m_pressIndex < 0) return;
-        if (auto container = FileList().ContainerFromIndex(m_pressIndex).try_as<UIElement>()) container.Opacity(lifted ? 0.6 : 1.0);
+        if (auto container = List().ContainerFromIndex(m_pressIndex).try_as<UIElement>()) container.Opacity(lifted ? 0.6 : 1.0);
     }
 
     void MainWindow::UpdateFocusVisual()
@@ -2815,11 +2870,11 @@ namespace winrt::Dora::implementation
             m_source->SetCursor(-1); // focused by a click on empty space: no outline yet
             return;
         }
-        if (auto focused = Input::FocusManager::GetFocusedElement(FileList().XamlRoot()).try_as<ListViewItem>())
+        if (auto focused = Input::FocusManager::GetFocusedElement(List().XamlRoot()).try_as<ListViewItem>())
         {
-            const auto index = FileList().IndexFromContainer(focused);
+            const auto index = List().IndexFromContainer(focused);
             std::int64_t selected = 0;
-            for (auto const& r : FileList().SelectedRanges()) selected += static_cast<std::int64_t>(r.Length());
+            for (auto const& r : List().SelectedRanges()) selected += static_cast<std::int64_t>(r.Length());
             // Unselected row: always. Selected row: only within a multi-selection (feedback.md).
             if (index >= 0 && (!IsSelected(index) || selected > 1)) cursor = index;
         }
@@ -2931,15 +2986,21 @@ namespace winrt::Dora::implementation
         FetchDragSources(args.DataView());
     }
 
-    void MainWindow::OnListDragOver(IInspectable const&, DragEventArgs const& args)
+    void MainWindow::OnListDragOver(IInspectable const& sender, DragEventArgs const& args)
     {
+        if (IsOtherList(sender))
+        {
+            OtherPaneDragOver(args);
+            return;
+        }
+        OtherDropOutline().Visibility(Visibility::Collapsed);
         using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
         if (!args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
         {
             args.AcceptedOperation(Op::None);
             return;
         }
-        const auto position = args.GetPosition(FileList());
+        const auto position = args.GetPosition(List());
         const auto plan = PlanDrop(position, args.Modifiers());
         if (!plan.valid)
         {
@@ -2958,11 +3019,21 @@ namespace winrt::Dora::implementation
         ShowDropHighlight(on_folder_row ? row : -1, !on_folder_row, !plan.move);
     }
 
-    void MainWindow::OnListDrop(IInspectable const&, DragEventArgs const& args)
+    void MainWindow::OnListDrop(IInspectable const& sender, DragEventArgs const& args)
     {
         DragHoverEnd();
         HideDropHighlight();
-        const auto plan = PlanDrop(args.GetPosition(FileList()), args.Modifiers());
+        if (IsOtherList(sender))
+        {
+            // Into the folder the other pane shows.
+            if (auto tab = m_paneTabs[1 - m_pane])
+            {
+                const auto plan = PlanDropTo(tab->path, args.Modifiers());
+                if (plan.valid) DropAsync(args, plan);
+            }
+            return;
+        }
+        const auto plan = PlanDrop(args.GetPosition(List()), args.Modifiers());
         if (plan.valid) DropAsync(args, plan);
     }
 
@@ -3240,10 +3311,10 @@ namespace winrt::Dora::implementation
         m_marqueeActive = false;
         m_dragArmed = false;
         if (index < 0 || !m_dragPrep || !m_pressPoint) return;
-        if (!IsSelected(index)) FileList().SelectedIndex(index);
-        FileList().ReleasePointerCaptures();
-        UIElement source = FileList();
-        if (auto row = FileList().ContainerFromIndex(index).try_as<UIElement>()) source = row;
+        if (!IsSelected(index)) List().SelectedIndex(index);
+        List().ReleasePointerCaptures();
+        UIElement source = List();
+        if (auto row = List().ContainerFromIndex(index).try_as<UIElement>()) source = row;
         m_dragStarting = source.DragStarting(auto_revoke, [this](UIElement const&, DragStartingEventArgs const& e) { OnDragStarting(e); });
         m_ownDrag = true;
         ::GetCursorPos(&m_dragOrigin);
@@ -3269,13 +3340,13 @@ namespace winrt::Dora::implementation
         auto highlight = DropHighlight();
         auto scroller = ListScroller();
         const double offset = scroller ? scroller.VerticalOffset() : 0.0;
-        const double width = FileList().ActualWidth();
+        const double width = List().ActualWidth();
         if (whole_list)
         {
             Canvas::SetLeft(highlight, 6);
             Canvas::SetTop(highlight, 2);
             highlight.Width(std::max(0.0, width - 12));
-            highlight.Height(std::max(0.0, FileList().ActualHeight() - 6));
+            highlight.Height(std::max(0.0, List().ActualHeight() - 6));
         }
         else
         {
@@ -3308,6 +3379,7 @@ namespace winrt::Dora::implementation
     void MainWindow::HideDropHighlight()
     {
         DropHighlight().Visibility(Visibility::Collapsed);
+        OtherDropOutline().Visibility(Visibility::Collapsed);
     }
 
     bool MainWindow::TypingInBox()
@@ -3323,7 +3395,7 @@ namespace winrt::Dora::implementation
     {
         // An empty ListView cannot hold focus; the sink keeps keys (Backspace, Left) working.
         if (m_source && m_source->Size() == 0) FocusSink().Focus(FocusState::Programmatic);
-        else FileList().Focus(FocusState::Programmatic);
+        else List().Focus(FocusState::Programmatic);
     }
 
     // ---- filter, search, view options ----------------------------------------------------------
@@ -3332,6 +3404,11 @@ namespace winrt::Dora::implementation
     {
         m_source->SetPlaceItems(tab.place_items);
         m_source->SetCloud(tab.cloud);
+        return FilteredEntries(tab);
+    }
+
+    app::EntrySnapshot MainWindow::FilteredEntries(TabState& tab)
+    {
         if (!tab.entries) return std::make_shared<const app::EntryList>();
         if (tab.filter.empty() || !tab.search.empty()) return tab.entries;
         if (tab.filtered && tab.filtered_from == tab.entries && tab.filtered_text == tab.filter) return tab.filtered;
@@ -3397,13 +3474,13 @@ namespace winrt::Dora::implementation
             else
             {
                 FocusList();
-                if (m_source->Size() > 0 && FileList().SelectedRanges().Size() == 0) FileList().SelectedIndex(0);
+                if (m_source->Size() > 0 && List().SelectedRanges().Size() == 0) List().SelectedIndex(0);
             }
             args.Handled(true);
             break;
         case VirtualKey::Down:
             FocusList();
-            if (m_source->Size() > 0 && FileList().SelectedRanges().Size() == 0) FileList().SelectedIndex(0);
+            if (m_source->Size() > 0 && List().SelectedRanges().Size() == 0) List().SelectedIndex(0);
             args.Handled(true);
             break;
         default: break;
@@ -3446,7 +3523,7 @@ namespace winrt::Dora::implementation
         m_active->search = std::move(pattern);
         m_active->filter.clear();
         m_active->stale = true;
-        FileList().Opacity(0.4);
+        List().Opacity(0.4);
         StartLoad(m_active);
         FocusList();
     }
@@ -3567,7 +3644,7 @@ namespace winrt::Dora::implementation
         m_renameFolder = folder;
         m_renameOld = name;
         const bool is_folder = entry->is_directory();
-        FileList().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(index)));
+        List().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(index)));
         // Place it once the row is in view.
         m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), index, name, is_folder]() {
             auto self = weak.get();
@@ -3588,7 +3665,7 @@ namespace winrt::Dora::implementation
             {
                 Canvas::SetLeft(box, 64);
                 Canvas::SetTop(box, index * row_height - offset + 2);
-                box.Width(std::max(160.0, self->FileList().ActualWidth() - 64 - 300));
+                box.Width(std::max(160.0, self->List().ActualWidth() - 64 - 300));
             }
             box.Text(name);
             box.Visibility(Visibility::Visible);
@@ -3642,7 +3719,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnRenameAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
-        if (FileList().SelectedRanges().Size() > 0) BeginRename(FileList().SelectedIndex());
+        if (List().SelectedRanges().Size() > 0) BeginRename(List().SelectedIndex());
         args.Handled(true);
     }
 
@@ -3665,7 +3742,7 @@ namespace winrt::Dora::implementation
 
         const auto count = static_cast<std::int32_t>(m_source->Size());
         if (count == 0) return;
-        const auto current = std::max(0, FileList().SelectedIndex());
+        const auto current = std::max(0, List().SelectedIndex());
         const std::int32_t first = repeat ? current + 1 : current;
         for (std::int32_t step = 0; step < count; ++step)
         {
@@ -3675,11 +3752,11 @@ namespace winrt::Dora::implementation
                 ::CompareStringOrdinal(e->name.c_str(), static_cast<int>(m_typeAhead.size()), m_typeAhead.c_str(),
                                        static_cast<int>(m_typeAhead.size()), TRUE) == CSTR_EQUAL)
             {
-                FileList().SelectedIndex(i);
-                FileList().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(i)));
+                List().SelectedIndex(i);
+                List().ScrollIntoView(m_source->GetAt(static_cast<std::uint32_t>(i)));
                 // Move the keyboard cursor too, so arrows continue from here (and no stale outline).
-                FileList().UpdateLayout();
-                if (auto row = FileList().ContainerFromIndex(i).try_as<Control>()) row.Focus(FocusState::Keyboard);
+                List().UpdateLayout();
+                if (auto row = List().ContainerFromIndex(i).try_as<Control>()) row.Focus(FocusState::Keyboard);
                 break;
             }
         }
@@ -4022,11 +4099,12 @@ namespace winrt::Dora::implementation
     void MainWindow::ApplyColumns()
     {
         ++m_columnsVersion;
+        const auto shown = m_dual ? 0 : m_columns; // two panes are narrow: Name, Modified, Size
         auto apply = [&](Grid const& grid, bool header) {
             if (!grid || grid.ColumnDefinitions().Size() < 7) return;
             for (auto const& col : optional_columns)
             {
-                const bool on = (m_columns & col.bit) != 0;
+                const bool on = (shown & col.bit) != 0;
                 grid.ColumnDefinitions().GetAt(col.grid_column).Width(GridLengthHelper::FromPixels(on ? col.width + 16 : 0));
             }
             for (auto const& child : grid.Children())
@@ -4035,18 +4113,21 @@ namespace winrt::Dora::implementation
                 for (auto const& col : optional_columns)
                 {
                     if (col.grid_column == column && Grid::GetColumnSpan(child.as<FrameworkElement>()) == 1)
-                        child.Visibility((m_columns & col.bit) ? Visibility::Visible : Visibility::Collapsed);
+                        child.Visibility((shown & col.bit) ? Visibility::Visible : Visibility::Collapsed);
                 }
             }
             if (!header) grid.Tag(box_value(m_columnsVersion));
         };
         apply(ColumnHeader(), true);
         // Rows on screen now; others get it as they are (re)used (OnContainerContentChanging).
-        if (auto panel = FileList().ItemsPanelRoot())
+        for (auto const& list : { FileList(), FileList2() })
         {
-            for (auto const& child : panel.Children())
+            if (auto panel = list.ItemsPanelRoot())
             {
-                if (auto item = child.try_as<ListViewItem>()) apply(item.ContentTemplateRoot().try_as<Grid>(), false);
+                for (auto const& child : panel.Children())
+                {
+                    if (auto item = child.try_as<ListViewItem>()) apply(item.ContentTemplateRoot().try_as<Grid>(), false);
+                }
             }
         }
     }
@@ -4059,7 +4140,7 @@ namespace winrt::Dora::implementation
         if (auto tag = grid.Tag(); tag && unbox_value<std::uint32_t>(tag) == m_columnsVersion) return; // already current
         for (auto const& col : optional_columns)
         {
-            const bool on = (m_columns & col.bit) != 0;
+            const bool on = ((m_dual ? 0 : m_columns) & col.bit) != 0;
             grid.ColumnDefinitions().GetAt(col.grid_column).Width(GridLengthHelper::FromPixels(on ? col.width + 16 : 0));
         }
         for (auto const& child : grid.Children())
@@ -4069,7 +4150,7 @@ namespace winrt::Dora::implementation
             for (auto const& col : optional_columns)
             {
                 if (col.grid_column == column && Grid::GetColumnSpan(element) == 1)
-                    child.Visibility((m_columns & col.bit) ? Visibility::Visible : Visibility::Collapsed);
+                    child.Visibility(((m_dual ? 0 : m_columns) & col.bit) ? Visibility::Visible : Visibility::Collapsed);
             }
         }
         grid.Tag(box_value(m_columnsVersion));
@@ -4116,16 +4197,16 @@ namespace winrt::Dora::implementation
 
     MainWindow::ItemLayout MainWindow::Layout()
     {
-        ItemLayout layout{ FileList().ActualWidth(), row_height, 0, 0, 1, false };
+        ItemLayout layout{ List().ActualWidth(), row_height, 0, 0, 1, false };
         if (m_viewMode <= 0 || m_viewMode > 3) return layout;
         layout.tiles = true;
         layout.width = tile_sizes[m_viewMode].width;
         layout.height = tile_sizes[m_viewMode].height;
-        if (auto panel = FileList().ItemsPanelRoot())
+        if (auto panel = List().ItemsPanelRoot())
         {
             auto scroller = ListScroller();
             const double offset = scroller ? scroller.VerticalOffset() : 0.0;
-            const auto origin = panel.TransformToVisual(FileList()).TransformPoint({ 0, 0 });
+            const auto origin = panel.TransformToVisual(List()).TransformPoint({ 0, 0 });
             layout.origin_x = origin.X;
             layout.origin_y = origin.Y + offset; // content coordinates, like the marquee's
             layout.columns = std::max(1, static_cast<std::int32_t>(panel.ActualWidth() / layout.width));
@@ -4136,30 +4217,34 @@ namespace winrt::Dora::implementation
     void MainWindow::ApplyView()
     {
         auto resources = Root().Resources();
-        if (m_viewMode == 0)
+        for (std::int32_t p = 0; p < 2; ++p)
         {
-            FileList().ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
-            FileList().ItemContainerStyle(m_detailsStyle);
-            FileList().ItemTemplate(m_detailsTemplate);
-            ColumnHeader().Visibility(Visibility::Visible);
-            m_source->SetThumbnailSize(0);
+            auto list = p == 0 ? FileList() : FileList2();
+            if (m_viewMode == 0)
+            {
+                list.ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
+                list.ItemContainerStyle(m_detailsStyle);
+                list.ItemTemplate(m_detailsTemplate);
+                m_sources[p]->SetThumbnailSize(0);
+            }
+            else
+            {
+                wchar_t const* panels[]{ L"", L"SmallTilesPanel", L"MediumTilesPanel", L"LargeTilesPanel" };
+                list.ItemsPanel(resources.Lookup(box_value(panels[m_viewMode])).as<ItemsPanelTemplate>());
+                list.ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
+                list.ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
+                const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
+                m_sources[p]->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
+            }
         }
-        else
-        {
-            wchar_t const* panels[]{ L"", L"SmallTilesPanel", L"MediumTilesPanel", L"LargeTilesPanel" };
-            FileList().ItemsPanel(resources.Lookup(box_value(panels[m_viewMode])).as<ItemsPanelTemplate>());
-            FileList().ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
-            FileList().ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
-            ColumnHeader().Visibility(Visibility::Collapsed); // sort from ... > Sort by
-            const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
-            m_source->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
-        }
+        ColumnHeader().Visibility(m_viewMode == 0 ? Visibility::Visible : Visibility::Collapsed); // icons: ... > Sort by
         m_scroller = nullptr; // the list's scroll viewer is found again for the new panel
         ViewDetailsItem().IsChecked(m_viewMode == 0);
         ViewSmallItem().IsChecked(m_viewMode == 1);
         ViewMediumItem().IsChecked(m_viewMode == 2);
         ViewLargeItem().IsChecked(m_viewMode == 3);
         if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
+        RefreshOtherPane();
         UpdateCounts();
     }
 
@@ -4182,5 +4267,211 @@ namespace winrt::Dora::implementation
     {
         const auto key = std::stoi(std::wstring{ unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) });
         SetSort(static_cast<core::SortKey>(key));
+    }
+
+    // ---- two panes -----------------------------------------------------------------------------
+    //
+    // Each pane is a list control with its own items source, showing one tab. The active pane is
+    // the one everything acts on (List(), m_source, m_active); the header, search box and footer
+    // belong to it. Clicking into the other pane or F6 makes that one active.
+
+    ListView MainWindow::List()
+    {
+        return m_pane == 0 ? FileList() : FileList2();
+    }
+
+    void MainWindow::ArrangePanes()
+    {
+        const std::int32_t a = m_pane, o = 1 - m_pane;
+        auto columns = Card().ColumnDefinitions();
+        columns.GetAt(a).Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+        columns.GetAt(o).Width(m_dual ? GridLengthHelper::FromValueAndType(1, GridUnitType::Star) : GridLengthHelper::FromPixels(0));
+        (a == 0 ? FileList() : FileList2()).Visibility(Visibility::Visible);
+        (o == 0 ? FileList() : FileList2()).Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
+
+        // Overlays and column labels follow the active pane.
+        for (FrameworkElement element : { MarqueeLayer().as<FrameworkElement>(), FocusSink().as<FrameworkElement>(),
+                                          LoadingPanel().as<FrameworkElement>(), ListMessage().as<FrameworkElement>(),
+                                          ColumnHeader().as<FrameworkElement>() })
+        {
+            Grid::SetColumn(element, a);
+        }
+        for (FrameworkElement element : { OtherPaneLabel().as<FrameworkElement>(), OtherMessage().as<FrameworkElement>(),
+                                          OtherDropOutline().as<FrameworkElement>() })
+        {
+            Grid::SetColumn(element, o);
+        }
+        OtherPaneLabel().Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
+        PaneDivider().Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
+        if (!m_dual) OtherMessage().Visibility(Visibility::Collapsed);
+        TwoPanesItem().IsChecked(m_dual);
+        ApplyColumns(); // half-width panes: Name, Modified and Size only
+    }
+
+    void MainWindow::RefreshOtherPane()
+    {
+        if (!m_dual) return;
+        const std::int32_t o = 1 - m_pane;
+        auto tab = m_paneTabs[o];
+        if (!tab) return;
+        auto& source = m_sources[o];
+        source->SetPlaceItems(tab->place_items);
+        source->SetCloud(tab->cloud);
+        source->SetShowExtensions(m_showExtensions);
+        source->Reset(FilteredEntries(*tab), tab->path);
+        std::wstring message;
+        if (tab->error != 0) message = error_text(tab->error);
+        else if (tab->loaded && tab->entries && tab->entries->empty()) message = L"This folder is empty.";
+        else if (!tab->loaded) message = L"Loading…";
+        OtherMessage().Text(message);
+        OtherMessage().Visibility(message.empty() ? Visibility::Collapsed : Visibility::Visible);
+        OtherPaneLabel().Text(app::places::is_virtual(tab->path) ? app::places::title_of(tab->path) : tab->path);
+    }
+
+    void MainWindow::SwitchPane(std::int32_t pane)
+    {
+        if (!m_dual || pane == m_pane || pane < 0 || pane > 1 || !m_paneTabs[pane]) return;
+        EndMarquee();
+        HidePathBox();
+        if (m_renameIndex >= 0) EndRename(true);
+        if (m_active) m_active->first_visible = FirstVisibleIndex();
+        m_pane = pane;
+        m_source = m_sources[pane];
+        m_active = m_paneTabs[pane];
+        m_scroller = nullptr;
+        if (m_active->item) Tabs().SelectedItem(m_active->item); // the strip follows (ActivateTab sees it is current)
+        ArrangePanes();
+        RefreshOtherPane(); // the pane we left: its label and message
+        // The header, search box and footer now describe this pane. Its rows are already on screen.
+        auto& tab = *m_active;
+        FilterBox().Text(tab.search.empty() ? tab.filter : tab.search);
+        SubfoldersToggle().IsChecked(!tab.search.empty());
+        UpdateHeader();
+        UpdateSortArrows();
+        UpdateCounts();
+        TimingText().Text(tab.timing);
+        if (tab.error != 0) ShowMessage(error_text(tab.error));
+        else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
+        SetBusy(tab, tab.busy);
+        FocusList();
+        SaveSession();
+    }
+
+    void MainWindow::EnableTwoPanes()
+    {
+        if (m_dual || !m_active) return;
+        // The other pane shows the next tab, or a copy of this one if it is the only tab.
+        TabPtr other;
+        for (auto const& tab : m_tabs)
+        {
+            if (tab != m_active)
+            {
+                other = tab;
+                break;
+            }
+        }
+        if (!other) other = AddTab(m_active->path, m_active->sort, false);
+        if (!other) return;
+        const std::int32_t o = 1 - m_pane;
+        m_paneTabs[m_pane] = m_active;
+        m_paneTabs[o] = other;
+        m_dual = true;
+        ArrangePanes();
+        if (other->generation == 0) StartLoad(other);
+        RefreshOtherPane();
+        SaveDual();
+    }
+
+    void MainWindow::DisableTwoPanes()
+    {
+        if (!m_dual) return;
+        const std::int32_t o = 1 - m_pane;
+        m_dual = false;
+        m_paneTabs[o] = nullptr;
+        m_sources[o]->Reset(std::make_shared<const app::EntryList>(), L"");
+        OtherDropOutline().Visibility(Visibility::Collapsed);
+        ArrangePanes();
+        SaveDual();
+    }
+
+    void MainWindow::SaveDual()
+    {
+        try
+        {
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"twoPanes", box_value(m_dual));
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void MainWindow::OnTwoPanesClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_dual) DisableTwoPanes();
+        else EnableTwoPanes();
+    }
+
+    // Before a tab goes away: a pane showing it gets another tab (or two panes become one).
+    void MainWindow::ReleasePaneOf(TabPtr const& tab)
+    {
+        if (!m_dual || (tab != m_paneTabs[0] && tab != m_paneTabs[1])) return;
+        TabPtr spare;
+        for (auto const& t : m_tabs)
+        {
+            if (t != tab && t != m_paneTabs[0] && t != m_paneTabs[1])
+            {
+                spare = t;
+                break;
+            }
+        }
+        const std::int32_t o = 1 - m_pane;
+        if (tab == m_paneTabs[o])
+        {
+            if (spare)
+            {
+                m_paneTabs[o] = spare;
+                if (spare->generation == 0) StartLoad(spare);
+                RefreshOtherPane();
+            }
+            else DisableTwoPanes();
+        }
+        else if (!spare)
+        {
+            // The active pane's tab is closing and no tab is free for it: one pane, showing the
+            // other pane's tab (CloseTab activates it next).
+            DisableTwoPanes();
+        }
+        else m_nextActive = spare; // CloseTab activates this one, not the other pane's tab
+    }
+
+    bool MainWindow::IsOtherList(IInspectable const& sender)
+    {
+        return m_dual && sender && sender != List().as<IInspectable>();
+    }
+
+    void MainWindow::OtherPaneDragOver(DragEventArgs const& args)
+    {
+        using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+        auto tab = m_paneTabs[1 - m_pane];
+        if (!tab || !args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
+        {
+            args.AcceptedOperation(Op::None);
+            return;
+        }
+        // Into the folder that pane shows (rows there are not targets: predictable copy/move
+        // between the panes).
+        const auto plan = PlanDropTo(tab->path, args.Modifiers());
+        HideDropHighlight();
+        if (!plan.valid)
+        {
+            args.AcceptedOperation(Op::None);
+            ApplyDragLook(args, true);
+            args.DragUIOverride().IsGlyphVisible(false);
+            OtherDropOutline().Visibility(Visibility::Collapsed);
+            return;
+        }
+        args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
+        ApplyDragLook(args, plan.move);
+        OtherDropOutline().Visibility(Visibility::Visible);
     }
 }

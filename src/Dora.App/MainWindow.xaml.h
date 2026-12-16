@@ -9,6 +9,7 @@
 #include "dora/core/sort.h"
 #include "dora/core/watcher.h"
 
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -110,6 +111,7 @@ namespace winrt::Dora::implementation
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSortMenuClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTwoPanesClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSettingsClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -249,6 +251,17 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        Microsoft::UI::Xaml::Controls::ListView List(); // the active pane's list
+        void ArrangePanes();
+        void RefreshOtherPane();
+        void SwitchPane(std::int32_t pane);
+        void EnableTwoPanes();
+        void DisableTwoPanes();
+        void SaveDual();
+        void ReleasePaneOf(TabPtr const& tab);
+        bool IsOtherList(IInspectable const& sender);
+        void OtherPaneDragOver(Microsoft::UI::Xaml::DragEventArgs const& args);
+        ::dora::app::EntrySnapshot FilteredEntries(TabState& tab);
         bool TypingInBox();
         bool InPlace() const;
         Microsoft::UI::Xaml::Controls::Button MakeSidebarButton(wchar_t const* glyph, std::wstring const& label);
@@ -356,7 +369,12 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_dragKeyTimer{ nullptr };
         Microsoft::UI::Xaml::UIElement::DragStarting_revoker m_dragStarting;
         std::uint64_t m_dragGeneration = 0;
-        com_ptr<::dora::app::FileListSource> m_source;
+        com_ptr<::dora::app::FileListSource> m_source;        // the active pane's items
+        std::array<com_ptr<::dora::app::FileListSource>, 2> m_sources;
+        std::array<TabPtr, 2> m_paneTabs;                      // what each pane shows (second: two panes only)
+        std::int32_t m_pane = 0;                               // active pane (= its column)
+        bool m_dual = false;                                   // two panes
+        TabPtr m_nextActive;                                   // CloseTab: the tab to show next
 
         std::vector<TabPtr> m_tabs;
         TabPtr m_active;
