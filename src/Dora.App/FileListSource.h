@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IconCache.h"
+#include "Places.h"
 #include "dora/core/file_entry.h"
 
 #include <memory>
@@ -40,6 +41,14 @@ namespace dora::app
         // File extensions on/off (takes effect at the next Reset).
         void SetShowExtensions(bool show) noexcept { m_showExtensions = show; }
 
+        // Places that are not folders: the rows' shell items (notes, IDs). Takes effect at the next Reset.
+        void SetPlaceItems(std::shared_ptr<const places::Items> items) noexcept { m_placeItems = std::move(items); }
+        places::Item const* PlaceItemOf(::dora::core::FileEntry const& entry) const noexcept
+        {
+            if (!m_placeItems || entry.tag == 0 || entry.tag > m_placeItems->size()) return nullptr;
+            return &(*m_placeItems)[entry.tag - 1];
+        }
+
         // Row that shows the keyboard-cursor outline (-1 = none).
         void SetCursor(std::int32_t index);
 
@@ -73,6 +82,7 @@ namespace dora::app
         std::vector<std::pair<std::int32_t, std::int32_t>> m_checked;
         std::int32_t m_cursor = -1;
         bool m_showExtensions = true;
+        std::shared_ptr<const places::Items> m_placeItems;
         bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
         winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };

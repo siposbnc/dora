@@ -91,8 +91,12 @@ namespace dora::app
             const auto& entry = (*m_entries)[index];
             auto item = make_self<winrt::Dora::implementation::FileItem>(entry, m_now,
                                                                          entry.is_directory() ? m_folderBrush : m_fileBrush,
-                                                                         m_showExtensions);
-            if (!entry.is_directory())
+                                                                         m_showExtensions,
+                                                                         [&]() -> std::wstring_view {
+                                                                             auto place = PlaceItemOf(entry);
+                                                                             return place ? std::wstring_view{ place->note } : std::wstring_view{};
+                                                                         }());
+            if (!entry.is_directory() && entry.tag == 0)
             {
                 // Real icon from the cache, or later: the row shows its glyph until then.
                 std::wstring full = m_folder;

@@ -319,4 +319,93 @@ namespace dora::app::shell
         ::CloseHandle(h);
         return name;
     }
+
+    namespace
+    {
+        com_ptr<IShellItemArray> item_array(std::vector<IdList> const& ids)
+        {
+            std::vector<PCIDLIST_ABSOLUTE> list;
+            for (auto const& id : ids)
+            {
+                if (!id.empty()) list.push_back(reinterpret_cast<PCIDLIST_ABSOLUTE>(id.data()));
+            }
+            com_ptr<IShellItemArray> items;
+            if (list.empty() || FAILED(::SHCreateShellItemArrayFromIDLists(static_cast<UINT>(list.size()), list.data(), items.put())))
+                return nullptr;
+            return items;
+        }
+    }
+
+    void InvokeVerbOnIds(HWND owner, std::vector<IdList> ids, char const* verb, std::function<void()> done)
+    {
+        on_operation_thread([owner, ids = std::move(ids), verb, done = std::move(done)] {
+            if (auto items = item_array(ids))
+            {
+                com_ptr<IContextMenu> menu;
+                if (SUCCEEDED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(menu.put()))))
+                {
+                    if (HMENU popup = ::CreatePopupMenu())
+                    {
+                        if (SUCCEEDED(menu->QueryContextMenu(popup, 0, 1, 0x7FFF, CMF_NORMAL)))
+                        {
+                            CMINVOKECOMMANDINFO invoke{ sizeof(invoke) };
+                            invoke.hwnd = owner;
+                            invoke.lpVerb = verb;
+                            invoke.nShow = SW_SHOWNORMAL;
+                            menu->InvokeCommand(&invoke);
+                        }
+                        ::DestroyMenu(popup);
+                    }
+                }
+            }
+            if (done) done();
+        });
+    }
+
+    void DeleteIds(HWND owner, std::vector<IdList> ids, std::function<void()> done)
+    {
+        on_operation_thread([owner, ids = std::move(ids), done = std::move(done)] {
+            if (auto items = item_array(ids))
+            {
+                if (auto op = make_operation(owner, 0))
+                {
+                    op->DeleteItems(items.get());
+                    op->PerformOperations();
+                }
+            }
+            if (done) done();
+        });
+    }
+
+    void RecyclePaths(HWND owner, std::vector<std::wstring> paths, std::function<void()> done)
+    {
+        on_operation_thread([owner, paths = std::move(paths), done = std::move(done)] {
+            std::vector<IdList> ids;
+            for (auto const& path : paths)
+            {
+                PIDLIST_ABSOLUTE pidl = nullptr;
+                if (FAILED(::SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr))) continue;
+                auto bytes = reinterpret_cast<std::uint8_t const*>(pidl);
+                ids.emplace_back(bytes, bytes + ::ILGetSize(pidl));
+                ::CoTaskMemFree(pidl);
+            }
+            if (auto items = item_array(ids))
+            {
+                if (auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD))
+                {
+                    op->DeleteItems(items.get());
+                    op->PerformOperations();
+                }
+            }
+            if (done) done();
+        });
+    }
+
+    void EmptyRecycleBin(HWND owner, std::function<void()> done)
+    {
+        on_operation_thread([owner, done = std::move(done)] {
+            ::SHEmptyRecycleBinW(owner, nullptr, 0);
+            if (done) done();
+        });
+    }
 }

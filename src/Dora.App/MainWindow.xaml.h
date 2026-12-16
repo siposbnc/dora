@@ -3,6 +3,7 @@
 #include "MainWindow.g.h"
 #include "FileItem.h"
 #include "FileListSource.h"
+#include "Places.h"
 
 #include "dora/core/session.h"
 #include "dora/core/sort.h"
@@ -48,11 +49,12 @@ namespace winrt::Dora::implementation
         // Filter (as you type, this folder) and search (this folder and below, Enter with Subfolders on)
         std::wstring filter;
         std::wstring search;
-        ::dora::app::EntrySnapshot filtered;        // cache: entries filtered by iltered_text
+        ::dora::app::EntrySnapshot filtered;        // cache: entries filtered by filtered_text
         ::dora::app::EntrySnapshot filtered_from;
         std::wstring filtered_text;
         std::wstring free_text;                     // "126 GB free" for the footer
         bool rename_after_load = false;             // a new folder: start renaming it once it shows
+        std::shared_ptr<const ::dora::app::places::Items> place_items; // This PC, Recycle Bin...: the rows' shell items
 
         // Live updates: watches watched_path while the tab shows it.
         std::unique_ptr<::dora::core::DirectoryWatcher> watcher;
@@ -92,6 +94,9 @@ namespace winrt::Dora::implementation
         void OnListDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPinDragOver(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        void OnPinDragLeave(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        fire_and_forget OnPinDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnFilterTextChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
         void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -234,6 +239,16 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        bool InPlace() const;
+        Microsoft::UI::Xaml::Controls::Button MakeSidebarButton(wchar_t const* glyph, std::wstring const& label);
+        void BuildPinned();
+        void SetPinned(std::wstring const& path, bool pinned);
+        bool IsPinned(std::wstring const& path) const;
+        void SavePins(); // the active tab shows This PC, Recycle Bin, Network or a server
+        std::vector<::dora::app::places::Item> SelectedPlaceItems();
+        Microsoft::UI::Xaml::Controls::MenuFlyout BuildPlaceItemMenu(std::vector<::dora::core::FileEntry> const& picked);
+        Microsoft::UI::Xaml::Controls::MenuFlyout BuildPlaceBackgroundMenu();
+        void RefreshTabsShowing(std::wstring path);
         void BeginRename(std::int32_t index);
         void EndRename(bool commit);
         ::dora::app::EntrySnapshot VisibleEntries(TabState& tab);
@@ -252,6 +267,7 @@ namespace winrt::Dora::implementation
         bool m_showHidden = false;      // view options (saved in LocalSettings)
         bool m_showSystem = false;
         bool m_showExtensions = true;
+        std::vector<std::wstring> m_pins;  // pinned folders, in sidebar order (saved in LocalSettings)
         std::int32_t m_renameIndex = -1;  // inline rename in progress
         bool m_quietCursor = false;       // list focused by a click: hide the keyboard outline until a key moves it
         std::wstring m_renameFolder;

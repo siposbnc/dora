@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -24,4 +25,9 @@ namespace dora::app
     // extended = Shift was held (shows extra verbs, like Explorer).
     ShellMenuResult ShowShellMenu(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names,
                                   POINT screen_point, bool extended, bool single_folder);
+
+    // Same, for items given by absolute shell ID lists (Recycle Bin items, drives, computers).
+    // `targets` are where "Open" on each goes in Dora (empty = let Windows open it).
+    ShellMenuResult ShowShellMenuForIds(HWND owner, std::vector<std::vector<std::uint8_t>> const& ids,
+                                        std::vector<std::wstring> const& targets, POINT screen_point, bool extended);
 }

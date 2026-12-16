@@ -10,6 +10,7 @@
 #include "dora/core/format.h"
 #include "dora/core/path_search.h"
 #include "dora/core/search.h"
+#include "Places.h"
 
 #include <algorithm>
 #include <functional>
@@ -199,6 +200,7 @@ namespace winrt::Dora::implementation
 
         LoadSettings();
         BuildPlaces();
+        PinDropZone().DragEnter([this](IInspectable const&, DragEventArgs const& args) { FetchDragSources(args.DataView()); });
         LoadDrivesAsync();
 
         // Drag selection. handledEventsToo: the rows handle pointer input themselves.
@@ -312,23 +314,191 @@ namespace winrt::Dora::implementation
         {
             const std::wstring path = known_folder(*place.id);
             if (path.empty()) continue;
-
-            StackPanel content;
-            content.Orientation(Orientation::Horizontal);
-            content.Spacing(12);
-            FontIcon icon;
-            icon.Glyph(place.glyph);
-            icon.FontSize(16);
-            TextBlock label;
-            label.Text(place.label);
-            content.Children().Append(icon);
-            content.Children().Append(label);
-
-            auto button = make_quiet_button(content);
+            auto button = MakeSidebarButton(place.glyph, place.label);
             button.Click([this, path](auto&&, auto&&) { Navigate(path); });
             AttachDropTarget(button, [path]() { return path; });
             PlacesPanel().Children().Append(button);
         }
+
+        // Places that are not folders. Dropping files on the Recycle Bin deletes them.
+        struct System
+        {
+            wchar_t const* label;
+            wchar_t const* glyph;
+            wchar_t const* path;
+        };
+        static constexpr System system[]{
+            { L"This PC", L"\uE7F8", app::places::this_pc },
+            { L"Network", L"\uE968", app::places::network },
+            { L"Recycle Bin", L"\uE74D", app::places::recycle_bin },
+        };
+        for (auto const& place : system)
+        {
+            const std::wstring path = place.path;
+            auto button = MakeSidebarButton(place.glyph, place.label);
+            button.Click([this, path](auto&&, auto&&) { Navigate(path); });
+            if (path == app::places::recycle_bin) AttachDropTarget(button, [path]() { return path; });
+            SystemPanel().Children().Append(button);
+        }
+
+        // Pinned folders.
+        try
+        {
+            auto value = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"pins");
+            std::wstring text = value ? std::wstring{ unbox_value<hstring>(value) } : std::wstring{};
+            std::size_t start = 0;
+            while (start < text.size())
+            {
+                auto end = text.find(L'\n', start);
+                if (end == std::wstring::npos) end = text.size();
+                if (end > start) m_pins.push_back(text.substr(start, end - start));
+                start = end + 1;
+            }
+        }
+        catch (...)
+        {
+        }
+        BuildPinned();
+    }
+
+    Button MainWindow::MakeSidebarButton(wchar_t const* glyph, std::wstring const& label)
+    {
+        StackPanel content;
+        content.Orientation(Orientation::Horizontal);
+        content.Spacing(12);
+        FontIcon icon;
+        icon.Glyph(glyph);
+        icon.FontSize(16);
+        TextBlock text;
+        text.Text(label);
+        text.TextTrimming(TextTrimming::CharacterEllipsis);
+        content.Children().Append(icon);
+        content.Children().Append(text);
+        auto button = make_quiet_button(content);
+        // Keys belong to the list after a click here (and the button keeps no pressed look).
+        button.Click([this](auto&&, auto&&) { FocusList(); });
+        return button;
+    }
+
+    void MainWindow::BuildPinned()
+    {
+        auto panel = PinnedPanel().Children();
+        panel.Clear();
+        PinHint().Visibility(m_pins.empty() ? Visibility::Visible : Visibility::Collapsed);
+        for (auto const& path : m_pins)
+        {
+            auto button = MakeSidebarButton(L"\uE718", leaf_name(path));
+            ToolTipService::SetToolTip(button, box_value(path));
+            button.Click([this, path](auto&&, auto&&) { Navigate(path); });
+            AttachDropTarget(button, [path]() { return path; }); // drop files into a pinned folder
+
+            MenuFlyout menu;
+            auto add = [&](wchar_t const* text, wchar_t const* glyph, std::function<void(MainWindow&)> action) {
+                MenuFlyoutItem item;
+                item.Text(text);
+                FontIcon icon;
+                icon.Glyph(glyph);
+                item.Icon(icon);
+                item.Click([weak = get_weak(), action](auto&&, auto&&) {
+                    if (auto self = weak.get()) action(*self);
+                });
+                menu.Items().Append(item);
+            };
+            add(L"Open in new tab", L"\uE8A7", [path](MainWindow& w) { w.AddTab(path, w.m_active ? w.m_active->sort : core::SortOrder{}, true); });
+            add(L"Move up", L"\uE70E", [path](MainWindow& w) {
+                auto it = std::find(w.m_pins.begin(), w.m_pins.end(), path);
+                if (it != w.m_pins.end() && it != w.m_pins.begin()) std::iter_swap(it, it - 1);
+                w.SavePins();
+                w.BuildPinned();
+            });
+            add(L"Unpin", L"\uE77A", [path](MainWindow& w) { w.SetPinned(path, false); });
+            button.ContextFlyout(menu);
+            panel.Append(button);
+        }
+    }
+
+    bool MainWindow::IsPinned(std::wstring const& path) const
+    {
+        return std::any_of(m_pins.begin(), m_pins.end(), [&](auto const& p) { return same_path(p, path); });
+    }
+
+    void MainWindow::SetPinned(std::wstring const& path, bool pinned)
+    {
+        if (pinned)
+        {
+            if (IsPinned(path)) return;
+            m_pins.push_back(path);
+        }
+        else
+        {
+            std::erase_if(m_pins, [&](auto const& p) { return same_path(p, path); });
+        }
+        SavePins();
+        BuildPinned();
+    }
+
+    void MainWindow::SavePins()
+    {
+        std::wstring text;
+        for (auto const& p : m_pins)
+        {
+            if (!text.empty()) text += L'\n';
+            text += p;
+        }
+        try
+        {
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"pins", box_value(hstring{ text }));
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void MainWindow::OnPinDragOver(IInspectable const&, DragEventArgs const& args)
+    {
+        using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+        // Pin folders (files cannot be pinned). The drag's paths come from FetchDragSources.
+        bool any_folder = false;
+        for (auto const& source : m_dragSources)
+        {
+            const DWORD attributes = ::GetFileAttributesW(source.c_str());
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) any_folder = true;
+        }
+        args.AcceptedOperation(any_folder ? Op::Link : Op::None);
+        args.DragUIOverride().IsCaptionVisible(false);
+        args.DragUIOverride().IsGlyphVisible(false);
+        PinDropZone().Background(any_folder ? app_resource<Media::Brush>(L"DoraSelectionBrush") : Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
+        PinHint().Visibility(Visibility::Visible);
+        if (any_folder) PinHint().Text(L"Drop to pin");
+    }
+
+    void MainWindow::OnPinDragLeave(IInspectable const&, DragEventArgs const&)
+    {
+        PinDropZone().Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
+        PinHint().Text(L"Drag a folder here to pin it");
+        PinHint().Visibility(m_pins.empty() ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    fire_and_forget MainWindow::OnPinDrop(IInspectable const& sender, DragEventArgs const& args)
+    {
+        auto weak = get_weak();
+        OnPinDragLeave(sender, args);
+        auto deferral = args.GetDeferral();
+        std::vector<std::wstring> folders;
+        try
+        {
+            for (auto const& item : co_await args.DataView().GetStorageItemsAsync())
+            {
+                if (item.IsOfType(Windows::Storage::StorageItemTypes::Folder)) folders.emplace_back(item.Path());
+            }
+        }
+        catch (...)
+        {
+        }
+        deferral.Complete();
+        auto self = weak.get();
+        if (!self) co_return;
+        for (auto const& folder : folders) self->SetPinned(trim_trailing_slash(folder), true);
     }
 
     fire_and_forget MainWindow::LoadDrivesAsync()
@@ -607,7 +777,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::UpdateTabHeader(TabState const& tab)
     {
-        tab.header_text.Text(leaf_name(tab.path));
+        tab.header_text.Text(app::places::is_virtual(tab.path) ? app::places::title_of(tab.path) : leaf_name(tab.path));
         ToolTipService::SetToolTip(tab.item, box_value(tab.path));
     }
 
@@ -707,6 +877,18 @@ namespace winrt::Dora::implementation
         if (!m_active) return;
         auto& tab = *m_active;
         HidePathBox();
+        if (path.starts_with(L"::") || (path.size() > 6 && ::CompareStringOrdinal(path.c_str(), 6, L"shell:", 6, TRUE) == CSTR_EQUAL))
+        {
+            // "shell:Downloads" -> its folder; This PC / Recycle Bin / Network are shown by Dora;
+            // anything else (Control Panel...) is handed to Windows.
+            auto resolved = app::places::resolve_shell_path(path);
+            if (resolved.empty())
+            {
+                ::ShellExecuteW(m_hwnd, nullptr, L"explorer.exe", path.c_str(), nullptr, SW_SHOWNORMAL);
+                return;
+            }
+            path = std::move(resolved);
+        }
         path = trim_trailing_slash(std::move(path));
         if (record_history && !tab.path.empty() && !same_path(path, tab.path))
         {
@@ -828,7 +1010,18 @@ namespace winrt::Dora::implementation
             }
         };
         core::EnumerateResult result;
-        if (search.empty()) result = core::enumerate_directory(path, options, stop, on_batch);
+        std::shared_ptr<const app::places::Items> place_items;
+        if (app::places::is_virtual(path))
+        {
+            // This PC, Recycle Bin, Network, a server's shares: listed through the shell.
+            auto listing = app::places::list(path, stop);
+            all = std::move(listing.entries);
+            place_items = std::move(listing.items);
+            result.error = listing.error;
+            result.count = all.size();
+            result.cancelled = stop.stop_requested();
+        }
+        else if (search.empty()) result = core::enumerate_directory(path, options, stop, on_batch);
         else
         {
             core::SearchOptions search_options;
@@ -859,9 +1052,10 @@ namespace winrt::Dora::implementation
 
         tab->error = snapshot->empty() ? result.error : 0;
         tab->free_text = free_text;
+        tab->place_items = std::move(place_items);
         self->PublishSnapshot(tab, snapshot, true, silent);
         const auto shown = clock::now();
-        if (tab->error == 0 && search.empty()) self->WatchTab(tab);
+        if (tab->error == 0 && search.empty() && !app::places::is_virtual(path)) self->WatchTab(tab);
         if (!search.empty() && snapshot->empty() && tab->error == 0 && tab == self->m_active)
             self->ShowMessage(L"Nothing found for \u201C" + search + L"\u201D here or below.");
 
@@ -1150,7 +1344,13 @@ namespace winrt::Dora::implementation
             if (!part.empty()) segments.emplace_back(part, path.substr(0, next));
             pos = next + 1;
         }
+        if (app::places::is_virtual(path))
+        {
+            segments.clear();
+            segments.emplace_back(app::places::title_of(path), path);
+        }
         if (segments.empty()) segments.emplace_back(path, path);
+        ModifiedHeaderText().Text(app::places::kind_of(path) == app::places::Kind::RecycleBin ? L"Deleted" : L"Modified");
 
         Title(segments.back().first + L" - Dora");
 
@@ -1279,6 +1479,27 @@ namespace winrt::Dora::implementation
         }
         if (picked.empty() || !m_active) return;
 
+        if (InPlace())
+        {
+            // Drives, computers, shares open in Dora; Recycle Bin items show their properties;
+            // other things (media servers...) are opened by Windows.
+            const bool bin = app::places::kind_of(m_active->path) == app::places::Kind::RecycleBin;
+            std::vector<app::shell::IdList> others;
+            for (auto const* e : picked)
+            {
+                auto place = m_source->PlaceItemOf(*e);
+                if (!place) continue;
+                if (!bin && !place->target.empty())
+                {
+                    if (picked.size() == 1) Navigate(place->target);
+                    else AddTab(place->target, m_active->sort, false);
+                }
+                else others.push_back(place->id);
+            }
+            if (!others.empty()) app::shell::InvokeVerbOnIds(m_hwnd, std::move(others), bin ? "properties" : "open");
+            return;
+        }
+
         if (picked.size() == 1 && picked.front()->is_directory())
         {
             Navigate(join(m_active->path, picked.front()->name));
@@ -1333,8 +1554,23 @@ namespace winrt::Dora::implementation
     {
         if (!m_active) return;
         const auto from = m_active->path;
+        using app::places::Kind;
+        const auto kind = app::places::kind_of(from);
+        if (kind == Kind::Server)
+        {
+            Navigate(app::places::network);
+            return;
+        }
+        if (kind != Kind::None) return; // This PC, Recycle Bin, Network: already at the top
         const auto parent = parent_of(from);
         if (!same_path(parent, from)) Navigate(parent, true, leaf_name(from));
+        else if (from.starts_with(L"\\"))
+        {
+            // \\server\share -> \\server (its shares)
+            const auto slash = from.find(L'\\', 2);
+            if (slash != std::wstring::npos) Navigate(from.substr(0, slash), true, from.substr(slash + 1));
+        }
+        else Navigate(app::places::this_pc, true, from.substr(0, 2)); // a drive -> This PC
     }
 
     void MainWindow::ShowPathBox()
@@ -1594,7 +1830,8 @@ namespace winrt::Dora::implementation
             ::MessageBeep(MB_ICONWARNING);
             return;
         }
-        if (core::looks_like_path(typed))
+        if (core::looks_like_path(typed) || typed.starts_with(L"::") ||
+            (typed.size() > 6 && ::CompareStringOrdinal(typed.c_str(), 6, L"shell:", 6, TRUE) == CSTR_EQUAL))
         {
             // No existence check here: on an unreachable network path it would block the UI thread
             // for many seconds. The background load reports "doesn't exist" / "isn't answering".
@@ -1861,6 +2098,7 @@ namespace winrt::Dora::implementation
 
     MenuFlyout MainWindow::BuildItemMenu(std::vector<core::FileEntry> const& picked)
     {
+        if (InPlace()) return BuildPlaceItemMenu(picked);
         MenuFlyout menu;
         auto add = [&](IVector<MenuFlyoutItemBase> const& items, wchar_t const* text, wchar_t const* glyph, wchar_t const* keys,
                        std::function<void(MainWindow&)> action) {
@@ -1897,6 +2135,19 @@ namespace winrt::Dora::implementation
             add(items, L"Rename", L"\uE8AC", L"F2", [](MainWindow& w) { w.BeginRename(w.FileList().SelectedIndex()); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
+        if (single_folder)
+        {
+            if (IsPinned(first_path)) add(items, L"Unpin from sidebar", L"\uE77A", nullptr, [first_path](MainWindow& w) { w.SetPinned(first_path, false); });
+            else add(items, L"Pin to sidebar", L"\uE718", nullptr, [first_path](MainWindow& w) { w.SetPinned(first_path, true); });
+        }
+        else if (std::all_of(picked.begin(), picked.end(), [](auto const& e) { return e.is_directory(); }))
+        {
+            std::vector<std::wstring> folders;
+            for (auto const& e : picked) folders.push_back(join(m_active->path, e.name));
+            add(items, L"Pin to sidebar", L"\uE718", nullptr, [folders](MainWindow& w) {
+                for (auto const& f : folders) w.SetPinned(f, true);
+            });
+        }
         add(items, L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
 
         MenuFlyoutSubItem more;
@@ -1928,6 +2179,7 @@ namespace winrt::Dora::implementation
 
     MenuFlyout MainWindow::BuildBackgroundMenu()
     {
+        if (InPlace()) return BuildPlaceBackgroundMenu();
         MenuFlyout menu;
         auto add = [&](IVector<MenuFlyoutItemBase> const& items, wchar_t const* text, wchar_t const* glyph, wchar_t const* keys,
                        std::function<void(MainWindow&)> action, bool enabled = true) {
@@ -1961,6 +2213,7 @@ namespace winrt::Dora::implementation
         MenuFlyoutSubItem more;
         more.Text(L"More");
         add(more.Items(), L"New text document", nullptr, nullptr, [](MainWindow& w) { w.CreateNewItem(false); });
+        if (!IsPinned(folder)) add(more.Items(), L"Pin this folder", nullptr, nullptr, [folder](MainWindow& w) { w.SetPinned(folder, true); });
         add(more.Items(), L"Properties", nullptr, nullptr, [folder](MainWindow& w) {
             // Properties of the folder itself: ask its parent for the "properties" verb.
             const auto parent = parent_of(folder);
@@ -1974,6 +2227,28 @@ namespace winrt::Dora::implementation
     void MainWindow::ShowClassicMenu(POINT screen, bool for_selection)
     {
         if (!m_active) return;
+        if (InPlace() && for_selection)
+        {
+            std::vector<app::shell::IdList> ids;
+            std::vector<std::wstring> targets;
+            for (auto const& place : SelectedPlaceItems())
+            {
+                ids.push_back(place.id);
+                targets.push_back(place.target);
+            }
+            if (ids.empty()) return;
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                    [weak = get_weak(), tab = m_active, ids, targets, screen]() {
+                                        auto self = weak.get();
+                                        if (!self || self->m_active != tab) return;
+                                        const auto picked = app::ShowShellMenuForIds(self->m_hwnd, ids, targets, screen, true);
+                                        if (picked.action == app::ShellMenuResult::Action::OpenFolder) self->Navigate(picked.path);
+                                        else if (picked.action == app::ShellMenuResult::Action::NewTab) self->AddTab(picked.path, tab->sort, true);
+                                        // Restore / delete from the Recycle Bin: show the result.
+                                        self->RefreshTabsShowing(tab->path);
+                                    });
+            return;
+        }
         std::vector<std::wstring> names;
         bool single_folder = false;
         if (for_selection)
@@ -2003,26 +2278,50 @@ namespace winrt::Dora::implementation
 
     void MainWindow::CopySelection(bool cut)
     {
+        if (InPlace()) return;
         if (auto names = SelectedNames(); !names.empty()) app::shell::CopyToClipboard(m_hwnd, m_active->path, names, cut);
     }
 
     void MainWindow::PasteHere()
     {
-        if (m_active && app::shell::CanPaste()) app::shell::PasteInto(m_hwnd, m_active->path);
+        if (m_active && !InPlace() && app::shell::CanPaste()) app::shell::PasteInto(m_hwnd, m_active->path);
     }
 
     void MainWindow::DeleteSelection(bool permanent)
     {
+        if (InPlace())
+        {
+            // In the Recycle Bin, Delete removes items for good (Windows asks first).
+            if (app::places::kind_of(m_active->path) != app::places::Kind::RecycleBin) return;
+            std::vector<app::shell::IdList> ids;
+            for (auto const& place : SelectedPlaceItems()) ids.push_back(place.id);
+            if (ids.empty()) return;
+            app::shell::DeleteIds(m_hwnd, std::move(ids), [weak = get_weak(), dispatcher = m_dispatcher, path = m_active->path] {
+                dispatcher.TryEnqueue([weak, path] { if (auto self = weak.get()) self->RefreshTabsShowing(path); });
+            });
+            return;
+        }
         if (auto names = SelectedNames(); !names.empty()) app::shell::Delete(m_hwnd, m_active->path, names, permanent);
     }
 
     void MainWindow::CopyPaths(bool quoted)
     {
         std::wstring text;
-        for (auto const& name : SelectedNames())
+        std::vector<std::wstring> fulls;
+        if (InPlace())
+        {
+            for (auto const& place : SelectedPlaceItems())
+            {
+                if (!place.target.empty()) fulls.push_back(place.target);
+            }
+        }
+        else
+        {
+            for (auto const& name : SelectedNames()) fulls.push_back(join(m_active->path, name));
+        }
+        for (auto const& full : fulls)
         {
             if (!text.empty()) text += L"\r\n";
-            const auto full = join(m_active->path, name);
             text += quoted ? L"\"" + full + L"\"" : full;
         }
         if (text.empty()) return;
@@ -2033,12 +2332,19 @@ namespace winrt::Dora::implementation
 
     void MainWindow::ShowProperties()
     {
+        if (InPlace())
+        {
+            std::vector<app::shell::IdList> ids;
+            for (auto const& place : SelectedPlaceItems()) ids.push_back(place.id);
+            if (!ids.empty()) app::shell::InvokeVerbOnIds(m_hwnd, std::move(ids), "properties");
+            return;
+        }
         if (auto names = SelectedNames(); !names.empty()) app::shell::InvokeVerb(m_hwnd, m_active->path, names, "properties");
     }
 
     fire_and_forget MainWindow::CreateNewItem(bool folder)
     {
-        if (!m_active) co_return;
+        if (!m_active || InPlace()) co_return;
         auto weak = get_weak();
         auto tab = m_active;
         const auto where = tab->path;
@@ -2082,7 +2388,7 @@ namespace winrt::Dora::implementation
     {
         // Alt+Enter: "Open with" for a file (feedback.md); folders have no Open with, so Properties.
         const auto picked = SelectedEntries();
-        if (picked.size() == 1 && !picked.front().is_directory() && m_active)
+        if (picked.size() == 1 && !picked.front().is_directory() && m_active && !InPlace())
             app::shell::OpenWith(m_hwnd, join(m_active->path, picked.front().name));
         else
             ShowProperties();
@@ -2149,9 +2455,13 @@ namespace winrt::Dora::implementation
                 break;
             }
         }
+        if (InPlace()) m_pressIndex = -1; // nothing to drag out of This PC / Recycle Bin (marquee still works)
         if (m_pressIndex >= 0)
         {
             m_quietCursor = false;
+            // Focus follows the pressed row right away: a drag never delivers the click that would
+            // move it, which left the keyboard outline on the previously focused row.
+            if (auto row = FileList().ContainerFromIndex(m_pressIndex).try_as<Control>()) row.Focus(FocusState::Pointer);
             if (!m_holdTimer)
             {
                 m_holdTimer = m_dispatcher.CreateTimer();
@@ -2412,7 +2722,12 @@ namespace winrt::Dora::implementation
         std::wstring target = m_active->path;
         if (const auto row = RowAt(list_point); row >= 0)
         {
-            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(row)); e && e->is_directory()) target = join(m_active->path, e->name);
+            if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(row)); e && e->is_directory())
+            {
+                // In This PC / a server: a drive or share row. Elsewhere: a sub-folder.
+                if (auto place = m_source->PlaceItemOf(*e)) target = place->target;
+                else target = join(m_active->path, e->name);
+            }
         }
         return PlanDropTo(std::move(target), modifiers);
     }
@@ -2424,6 +2739,13 @@ namespace winrt::Dora::implementation
         DropPlan plan;
         plan.target = std::move(target);
         if (plan.target.empty()) return plan;
+        if (const auto kind = app::places::kind_of(plan.target); kind != app::places::Kind::None)
+        {
+            // Onto the Recycle Bin: delete. This PC, Network, a server: nowhere to put files.
+            plan.valid = kind == app::places::Kind::RecycleBin && !m_dragSources.empty();
+            plan.move = true;
+            return plan;
+        }
 
         // The drag's reported modifiers stay empty for drags started in Dora; read the keyboard.
         const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0 || (modifiers & Modifiers::Shift) == Modifiers::Shift;
@@ -2498,6 +2820,13 @@ namespace winrt::Dora::implementation
         deferral.Complete();
         auto self = weak.get();
         if (!self || paths.empty()) co_return;
+        if (app::places::kind_of(plan.target) == app::places::Kind::RecycleBin)
+        {
+            app::shell::RecyclePaths(self->m_hwnd, std::move(paths), [weak, dispatcher = self->m_dispatcher] {
+                dispatcher.TryEnqueue([weak] { if (auto s = weak.get()) s->RefreshTabsShowing(app::places::recycle_bin); });
+            });
+            co_return;
+        }
         // Windows' own engine: progress, conflicts and undo like Explorer. Live updates show the result.
         app::shell::TransferPaths(self->m_hwnd, paths, plan.target, plan.move);
     }
@@ -2821,6 +3150,7 @@ namespace winrt::Dora::implementation
 
     app::EntrySnapshot MainWindow::VisibleEntries(TabState& tab)
     {
+        m_source->SetPlaceItems(tab.place_items);
         if (!tab.entries) return std::make_shared<const app::EntryList>();
         if (tab.filter.empty() || !tab.search.empty()) return tab.entries;
         if (tab.filtered && tab.filtered_from == tab.entries && tab.filtered_text == tab.filter) return tab.filtered;
@@ -2923,6 +3253,14 @@ namespace winrt::Dora::implementation
     void MainWindow::StartSearch(std::wstring pattern)
     {
         if (!m_active) return;
+        if (InPlace())
+        {
+            // Nothing below these to search: filter what is shown instead.
+            SubfoldersToggle().IsChecked(false);
+            m_active->filter = std::move(pattern);
+            ApplyFilter();
+            return;
+        }
         m_active->watcher.reset(); // results do not live-update
         m_active->search = std::move(pattern);
         m_active->filter.clear();
@@ -3013,7 +3351,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::BeginRename(std::int32_t index)
     {
-        if (!m_active || index < 0) return;
+        if (!m_active || index < 0 || InPlace()) return;
         auto entry = m_source->EntryAt(static_cast<std::uint32_t>(index));
         if (!entry) return;
         // Search results carry "sub\name": rename inside that sub-folder.
@@ -3132,5 +3470,134 @@ namespace winrt::Dora::implementation
             }
         }
         args.Handled(true);
+    }
+
+
+    // ---- This PC, Recycle Bin, Network ---------------------------------------------------------
+
+    bool MainWindow::InPlace() const
+    {
+        return m_active && app::places::is_virtual(m_active->path);
+    }
+
+    std::vector<app::places::Item> MainWindow::SelectedPlaceItems()
+    {
+        std::vector<app::places::Item> out;
+        for (auto const& e : SelectedEntries())
+        {
+            if (auto place = m_source->PlaceItemOf(e)) out.push_back(*place);
+        }
+        return out;
+    }
+
+    void MainWindow::RefreshTabsShowing(std::wstring path)
+    {
+        for (auto const& tab : m_tabs)
+        {
+            if (!same_path(tab->path, path)) continue;
+            if (tab == m_active) StartLoad(tab, true);
+            else tab->generation = 0; // reloads when shown
+        }
+    }
+
+    MenuFlyout MainWindow::BuildPlaceItemMenu(std::vector<core::FileEntry> const& picked)
+    {
+        MenuFlyout menu;
+        auto add = [&](wchar_t const* text, wchar_t const* glyph, wchar_t const* keys, std::function<void(MainWindow&)> action) {
+            MenuFlyoutItem item;
+            item.Text(text);
+            if (glyph)
+            {
+                FontIcon icon;
+                icon.Glyph(glyph);
+                item.Icon(icon);
+            }
+            if (keys) item.KeyboardAcceleratorTextOverride(keys);
+            item.Click([weak = get_weak(), action](auto&&, auto&&) {
+                if (auto self = weak.get()) action(*self);
+            });
+            menu.Items().Append(item);
+        };
+        const auto path = m_active->path;
+        std::vector<app::shell::IdList> ids;
+        std::wstring first_target;
+        for (auto const& e : picked)
+        {
+            if (auto place = m_source->PlaceItemOf(e))
+            {
+                ids.push_back(place->id);
+                if (first_target.empty()) first_target = place->target;
+            }
+        }
+        auto refresh_after = [path](MainWindow& w) {
+            return [weak = w.get_weak(), dispatcher = w.m_dispatcher, path] {
+                dispatcher.TryEnqueue([weak, path] { if (auto self = weak.get()) self->RefreshTabsShowing(path); });
+            };
+        };
+
+        if (app::places::kind_of(path) == app::places::Kind::RecycleBin)
+        {
+            add(L"Restore", L"\uE777", nullptr, [ids, refresh_after](MainWindow& w) {
+                app::shell::InvokeVerbOnIds(w.m_hwnd, ids, "undelete", refresh_after(w));
+            });
+            add(L"Delete permanently", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(true); });
+            menu.Items().Append(MenuFlyoutSeparator{});
+            add(L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
+            return menu;
+        }
+
+        add(L"Open", L"\uE8E5", L"Enter", [](MainWindow& w) { w.OpenSelected(); });
+        if (picked.size() == 1 && !first_target.empty())
+            add(L"Open in new tab", L"\uE8A7", nullptr, [first_target](MainWindow& w) { w.AddTab(first_target, w.m_active->sort, true); });
+        menu.Items().Append(MenuFlyoutSeparator{});
+        if (!first_target.empty()) add(L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
+        add(L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
+        return menu;
+    }
+
+    MenuFlyout MainWindow::BuildPlaceBackgroundMenu()
+    {
+        MenuFlyout menu;
+        const auto path = m_active->path;
+        auto add = [&](wchar_t const* text, wchar_t const* glyph, wchar_t const* keys, std::function<void(MainWindow&)> action) {
+            MenuFlyoutItem item;
+            item.Text(text);
+            if (glyph)
+            {
+                FontIcon icon;
+                icon.Glyph(glyph);
+                item.Icon(icon);
+            }
+            if (keys) item.KeyboardAcceleratorTextOverride(keys);
+            item.Click([weak = get_weak(), action](auto&&, auto&&) {
+                if (auto self = weak.get()) action(*self);
+            });
+            menu.Items().Append(item);
+        };
+        if (app::places::kind_of(path) == app::places::Kind::RecycleBin)
+        {
+            const bool empty = !m_active->entries || m_active->entries->empty();
+            if (!empty)
+            {
+                add(L"Empty Recycle Bin", L"\uE74D", nullptr, [path](MainWindow& w) {
+                    app::shell::EmptyRecycleBin(w.m_hwnd, [weak = w.get_weak(), dispatcher = w.m_dispatcher, path] {
+                        dispatcher.TryEnqueue([weak, path] { if (auto self = weak.get()) self->RefreshTabsShowing(path); });
+                    });
+                });
+                add(L"Restore all", L"\uE777", nullptr, [path](MainWindow& w) {
+                    std::vector<app::shell::IdList> ids;
+                    if (w.m_active && w.m_active->place_items)
+                    {
+                        for (auto const& place : *w.m_active->place_items) ids.push_back(place.id);
+                    }
+                    app::shell::InvokeVerbOnIds(w.m_hwnd, std::move(ids), "undelete", [weak = w.get_weak(), dispatcher = w.m_dispatcher, path] {
+                        dispatcher.TryEnqueue([weak, path] { if (auto self = weak.get()) self->RefreshTabsShowing(path); });
+                    });
+                });
+                menu.Items().Append(MenuFlyoutSeparator{});
+            }
+        }
+        add(L"Refresh", L"\uE72C", L"F5", [](MainWindow& w) { if (w.m_active) w.StartLoad(w.m_active); });
+        return menu;
     }
 }

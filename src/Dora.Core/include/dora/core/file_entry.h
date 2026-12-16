@@ -13,6 +13,8 @@ namespace dora::core
         std::int64_t last_write = 0;      // FILETIME as 100 ns ticks since 1601-01-01 (UTC)
         std::int64_t creation = 0;        // same unit as last_write
         std::uint32_t attributes = 0;     // FILE_ATTRIBUTE_* flags
+        std::uint32_t tag = 0;            // places that are not folders (Recycle Bin...): 1-based index of
+                                          // the item's shell identity; 0 for ordinary files (fits in padding)
 
         [[nodiscard]] bool is_directory() const noexcept { return (attributes & 0x10u) != 0; }   // FILE_ATTRIBUTE_DIRECTORY
         [[nodiscard]] bool is_hidden() const noexcept { return (attributes & 0x2u) != 0; }       // FILE_ATTRIBUTE_HIDDEN

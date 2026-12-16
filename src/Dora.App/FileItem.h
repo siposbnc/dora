@@ -9,7 +9,8 @@ namespace winrt::Dora::implementation
     struct FileItem : FileItemT<FileItem>
     {
         FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
-                 Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension = true);
+                 Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension = true,
+                 std::wstring_view note = {});
 
         hstring Stem() const { return m_stem; }
         hstring Extension() const { return m_extension; }

@@ -26,25 +26,26 @@ namespace winrt::Dora::implementation
 
     wchar_t const* FileItem::GlyphFor(::dora::core::FileEntry const& entry) noexcept
     {
-        if (entry.is_directory()) return L""; // Folder
+        if (entry.is_directory()) return L"\uE8B7"; // Folder
         const auto ext = ::dora::core::extension_of(entry.name);
         if (ext_in(ext, { L".png", L".jpg", L".jpeg", L".gif", L".bmp", L".webp", L".heic", L".tif", L".tiff", L".svg" }))
-            return L""; // Photo
-        if (ext_in(ext, { L".mp4", L".mkv", L".mov", L".avi", L".wmv", L".webm" })) return L""; // Video
-        if (ext_in(ext, { L".mp3", L".flac", L".wav", L".m4a", L".ogg", L".aac" })) return L""; // Audio
-        if (ext_in(ext, { L".zip", L".7z", L".rar", L".tar", L".gz", L".msix", L".cab" })) return L""; // Package
+            return L"\uEB9F"; // Photo
+        if (ext_in(ext, { L".mp4", L".mkv", L".mov", L".avi", L".wmv", L".webm" })) return L"\uE714"; // Video
+        if (ext_in(ext, { L".mp3", L".flac", L".wav", L".m4a", L".ogg", L".aac" })) return L"\uE8D6"; // Audio
+        if (ext_in(ext, { L".zip", L".7z", L".rar", L".tar", L".gz", L".msix", L".cab" })) return L"\uE7B8"; // Package
         if (ext_in(ext, { L".cpp", L".h", L".hpp", L".c", L".cs", L".js", L".ts", L".json", L".xml", L".xaml",
                           L".py", L".rs", L".go", L".sln", L".vcxproj", L".ps1", L".idl", L".toml", L".yml", L".yaml" }))
-            return L""; // Code
-        if (ext_in(ext, { L".exe", L".msi", L".bat", L".cmd" })) return L""; // CommandPrompt
-        return L""; // Document
+            return L"\uE943"; // Code
+        if (ext_in(ext, { L".exe", L".msi", L".bat", L".cmd" })) return L"\uE756"; // CommandPrompt
+        return L"\uE8A5"; // Document
     }
 
     FileItem::FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
-                       Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension)
+                       Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension, std::wstring_view note)
         : m_iconBrush(icon_brush)
     {
         std::wstring_view name{ entry.name };
+        if (!note.empty()) m_location = hstring{ note }; // e.g. "from D:\Work" in the Recycle Bin
         // Search results carry a relative path ("sub\deeper\file.txt"): show the name, and the
         // folder it is in after it.
         if (const auto slash = name.find_last_of(L'\\'); slash != std::wstring_view::npos)
@@ -55,9 +56,10 @@ namespace winrt::Dora::implementation
         const auto ext = entry.is_directory() ? std::wstring_view{} : ::dora::core::extension_of(name);
         m_stem = hstring{ name.substr(0, name.size() - ext.size()) };
         m_extension = show_extension ? hstring{ ext } : hstring{};
-        m_modified = hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
+        m_modified = entry.last_write == 0 ? hstring{} : hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
         m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
         m_glyph = GlyphFor(entry);
+        if (entry.tag != 0 && name.size() == 2 && name[1] == L':') m_glyph = L"\uEDA2"; // a drive in This PC
     }
 
     void FileItem::SetChecked(bool checked)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,22 @@ namespace dora::app::shell
     void RunAsAdmin(HWND owner, std::wstring const& file);
 
     void OpenWith(HWND owner, std::wstring const& file);
+
+    // Items identified by shell ID lists (Recycle Bin items, drives, network computers).
+    using IdList = std::vector<std::uint8_t>;
+
+    // Runs a verb on them ("undelete" = restore, "properties", "open"). Background STA thread;
+    // `done` is called there when it has finished.
+    void InvokeVerbOnIds(HWND owner, std::vector<IdList> ids, char const* verb, std::function<void()> done = {});
+
+    // Deletes them for good (Windows asks first). Background thread; `done` afterwards.
+    void DeleteIds(HWND owner, std::vector<IdList> ids, std::function<void()> done = {});
+
+    // Full paths to the Recycle Bin (a drop on Recycle Bin). Background thread; `done` afterwards.
+    void RecyclePaths(HWND owner, std::vector<std::wstring> paths, std::function<void()> done = {});
+
+    // Empties the Recycle Bin (Windows asks first). Background thread; `done` afterwards.
+    void EmptyRecycleBin(HWND owner, std::function<void()> done = {});
     void OpenTerminal(std::wstring const& folder);
 
     // Creates "New folder" / "New folder (2)"... or an empty file. Returns the name used, or

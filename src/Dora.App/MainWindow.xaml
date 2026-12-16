@@ -97,9 +97,20 @@
                 </ScrollViewer.Resources>
                 <StackPanel Spacing="2">
                     <StackPanel x:Name="PlacesPanel" Spacing="2" />
+                    <!-- Pinned folders: drop a folder on the header (or the hint) to pin it. -->
+                    <Grid x:Name="PinDropZone" Margin="0,20,0,0" Padding="10,4,0,6" CornerRadius="6" Background="Transparent"
+                          AllowDrop="True" DragOver="OnPinDragOver" DragLeave="OnPinDragLeave" Drop="OnPinDrop">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="PINNED" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
+                            <TextBlock x:Name="PinHint" Text="Drag a folder here to pin it" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{StaticResource DoraFaintBrush}" Opacity="0.7" />
+                        </StackPanel>
+                    </Grid>
+                    <StackPanel x:Name="PinnedPanel" Spacing="2" />
                     <TextBlock Text="DRIVES" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}"
                                Margin="10,20,0,8" />
                     <StackPanel x:Name="DrivesPanel" Spacing="2" />
+                    <StackPanel x:Name="SystemPanel" Spacing="2" Margin="0,16,0,0" />
                 </StackPanel>
             </ScrollViewer>
 
@@ -229,7 +240,7 @@
                     <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
                             Click="OnModifiedHeaderClick">
                         <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Modified" FontSize="12" />
+                            <TextBlock x:Name="ModifiedHeaderText" Text="Modified" FontSize="12" />
                             <FontIcon x:Name="ModifiedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
                         </StackPanel>
                     </Button>

@@ -89,6 +89,68 @@ namespace dora::app
         }
     }
 
+    namespace
+    {
+        // Shows `menu` at the point and runs what was picked (folder opens are handed back to Dora).
+        ShellMenuResult track_menu(HWND owner, IContextMenu* menu, POINT screen_point, bool extended,
+                                   std::wstring const& directory, std::wstring const& folder_target)
+        {
+            ShellMenuResult result;
+            use_dark_menus_once();
+            HMENU popup = ::CreatePopupMenu();
+            if (!popup) return result;
+            UINT flags = CMF_NORMAL;
+            if (extended) flags |= CMF_EXTENDEDVERBS;
+            if (FAILED(menu->QueryContextMenu(popup, 0, first_command, last_command, flags)))
+            {
+                ::DestroyMenu(popup);
+                return result;
+            }
+
+            ::SetWindowSubclass(owner, forward_menu_messages, subclass_id, reinterpret_cast<DWORD_PTR>(menu));
+            const UINT command = static_cast<UINT>(::TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen_point.x,
+                                                                       screen_point.y, owner, nullptr));
+            ::RemoveWindowSubclass(owner, forward_menu_messages, subclass_id);
+            ::DestroyMenu(popup);
+            if (command < first_command) return result;
+
+            const UINT offset = command - first_command;
+            const std::wstring verb = verb_of(menu, offset);
+
+            // Folder navigation stays inside Dora.
+            if (!folder_target.empty())
+            {
+                const std::wstring& target = folder_target;
+                if (verb == L"open" || verb == L"explore")
+                {
+                    result.action = ShellMenuResult::Action::OpenFolder;
+                    result.path = target;
+                    return result;
+                }
+                if ((verb == L"opennewtab" || verb == L"opennewwindow" || verb == L"opennewprocess"))
+                {
+                    result.action = ShellMenuResult::Action::NewTab;
+                    result.path = target;
+                    return result;
+                }
+            }
+
+            CMINVOKECOMMANDINFOEX invoke{};
+            invoke.cbSize = sizeof(invoke);
+            invoke.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | CMIC_MASK_ASYNCOK;
+            if (::GetKeyState(VK_CONTROL) < 0) invoke.fMask |= CMIC_MASK_CONTROL_DOWN;
+            if (::GetKeyState(VK_SHIFT) < 0) invoke.fMask |= CMIC_MASK_SHIFT_DOWN;
+            invoke.hwnd = owner;
+            invoke.lpVerb = MAKEINTRESOURCEA(offset);
+            invoke.lpVerbW = MAKEINTRESOURCEW(offset);
+            invoke.lpDirectoryW = directory.empty() ? nullptr : directory.c_str();
+            invoke.nShow = SW_SHOWNORMAL;
+            invoke.ptInvoke = screen_point;
+            menu->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&invoke));
+            return result;
+        }
+    }
+
     ShellMenuResult ShowShellMenu(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names,
                                   POINT screen_point, bool extended, bool single_folder)
     {
@@ -123,58 +185,24 @@ namespace dora::app
                 return result;
         }
 
-        use_dark_menus_once();
-        HMENU popup = ::CreatePopupMenu();
-        if (!popup) return result;
-        UINT flags = CMF_NORMAL;
-        if (extended) flags |= CMF_EXTENDEDVERBS;
-        if (FAILED(menu->QueryContextMenu(popup, 0, first_command, last_command, flags)))
+        const std::wstring target = names.size() == 1 ? join(folder, names.front()) : std::wstring{};
+        return track_menu(owner, menu.get(), screen_point, extended, folder, single_folder ? target : std::wstring{});
+    }
+
+    ShellMenuResult ShowShellMenuForIds(HWND owner, std::vector<std::vector<std::uint8_t>> const& ids,
+                                        std::vector<std::wstring> const& targets, POINT screen_point, bool extended)
+    {
+        std::vector<PCIDLIST_ABSOLUTE> list;
+        for (auto const& id : ids)
         {
-            ::DestroyMenu(popup);
-            return result;
+            if (!id.empty()) list.push_back(reinterpret_cast<PCIDLIST_ABSOLUTE>(id.data()));
         }
-
-        ::SetWindowSubclass(owner, forward_menu_messages, subclass_id, reinterpret_cast<DWORD_PTR>(menu.get()));
-        const UINT command = static_cast<UINT>(::TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen_point.x,
-                                                                   screen_point.y, owner, nullptr));
-        ::RemoveWindowSubclass(owner, forward_menu_messages, subclass_id);
-        ::DestroyMenu(popup);
-        if (command < first_command) return result;
-
-        const UINT offset = command - first_command;
-        const std::wstring verb = verb_of(menu.get(), offset);
-
-        // Folder navigation stays inside Dora.
-        if (names.size() == 1)
-        {
-            const std::wstring target = join(folder, names.front());
-            const bool is_folder = single_folder;
-            if (is_folder && (verb == L"open" || verb == L"explore"))
-            {
-                result.action = ShellMenuResult::Action::OpenFolder;
-                result.path = target;
-                return result;
-            }
-            if (is_folder && (verb == L"opennewtab" || verb == L"opennewwindow" || verb == L"opennewprocess"))
-            {
-                result.action = ShellMenuResult::Action::NewTab;
-                result.path = target;
-                return result;
-            }
-        }
-
-        CMINVOKECOMMANDINFOEX invoke{};
-        invoke.cbSize = sizeof(invoke);
-        invoke.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE | CMIC_MASK_ASYNCOK;
-        if (::GetKeyState(VK_CONTROL) < 0) invoke.fMask |= CMIC_MASK_CONTROL_DOWN;
-        if (::GetKeyState(VK_SHIFT) < 0) invoke.fMask |= CMIC_MASK_SHIFT_DOWN;
-        invoke.hwnd = owner;
-        invoke.lpVerb = MAKEINTRESOURCEA(offset);
-        invoke.lpVerbW = MAKEINTRESOURCEW(offset);
-        invoke.lpDirectoryW = folder.c_str();
-        invoke.nShow = SW_SHOWNORMAL;
-        invoke.ptInvoke = screen_point;
-        menu->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&invoke));
-        return result;
+        com_ptr<IShellItemArray> items;
+        if (list.empty() || FAILED(::SHCreateShellItemArrayFromIDLists(static_cast<UINT>(list.size()), list.data(), items.put())))
+            return {};
+        com_ptr<IContextMenu> menu;
+        if (FAILED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(menu.put())))) return {};
+        const std::wstring target = ids.size() == 1 && targets.size() == 1 ? targets.front() : std::wstring{};
+        return track_menu(owner, menu.get(), screen_point, extended, {}, target);
     }
 }
