@@ -82,7 +82,34 @@ Leak check (one window, folder changes between 10k and 1k files): 35 MB at start
 100k folder and back. No growth after the first folders' icons and type names are cached.
 
 Reading: the list is virtualised (only visible rows exist), so 100x more files costs about 10 MB
-more. Most of the rest is WinUI itself (an empty window is ~32 MB). File Explorer was not measured:
-its windows live inside the shared explorer.exe process, so a fair number needs the per-window
-method from section 4.
+more. Most of the rest is WinUI itself (an empty window is ~32 MB). File Explorer is compared below.
+
+### M8 Memory: Dora vs. File Explorer (2026-12-16)
+
+Same machine, folders and timing. Explorer windows normally live inside the shell's explorer.exe
+(with the desktop and taskbar); `explorer /separate` gives a window its own process, measured as a
+whole like Dora's. Script: `./tools/bench-memory-explorer.ps1` (Explorer has no "listed" signal,
+so it waits until the process has been idle for 2 s, then 4 s more). Private working set:
+
+| Case | Dora | File Explorer |
+|---|---|---|
+| Empty folder | 32 MB | 60 MB |
+| 1,000 files | 54 MB | 60 MB |
+| 10,000 files | 53 MB | 62 MB |
+| 100,000 files | 64 MB | 84 MB |
+| 100k files, medium icons | 75 MB | 84 MB |
+| 9 pictures, medium icons | 83 MB + 3 MB thumbnail process | 74 MB (thumbnails made in-process) |
+| 9 pictures, large icons | 56 MB + 3 MB | 74 MB |
+| 10 tabs (9 x Home, 1 x 10k files) | 74 MB | 84 MB |
+| 4 splits, 13 tabs | 81 MB | (no splits in Explorer) |
+
+Leak check, same 120 folder changes: Dora 35 -> 60 -> 61, 62, 62, 62, 62 -> 62 MB;
+Explorer 60 -> 75 -> 72, 76, 78, 79, 79 -> 77 MB. Both level off; Explorer still crept up by a few
+MB between 40 and 100 changes.
+
+Reading: Dora uses less memory in every case except "9 pictures, medium icons" (Dora had just come
+from the 100k folder in icon view in that run; the large-icons step after it was 56 MB). The
+largest gaps are at start (about half) and with 100k files (20 MB less). Caveat: a separate
+Explorer process loads the full shell; an Explorer window inside the existing shell process costs
+less extra memory, because it shares what the shell has already loaded.
 
