@@ -108,6 +108,32 @@ namespace winrt::Dora::implementation
                                           TRUE) == CSTR_EQUAL;
         }
 
+        // UNC paths, mapped network drives, the Network place and servers.
+        bool is_network_path(std::wstring const& path)
+        {
+            if (path.starts_with(L"\\\\")) return true;
+            const auto kind = app::places::kind_of(path);
+            if (kind == app::places::Kind::Network || kind == app::places::Kind::Server) return true;
+            if (path.size() >= 2 && path[1] == L':')
+            {
+                const std::wstring root = path.substr(0, 2) + L"\\";
+                return ::GetDriveTypeW(root.c_str()) == DRIVE_REMOTE;
+            }
+            return false;
+        }
+
+        // "nas" for \\nas\media\x, "Z:" for a mapped drive, "the network" for the Network place.
+        std::wstring network_host(std::wstring const& path)
+        {
+            if (path.starts_with(L"\\\\"))
+            {
+                const auto end = path.find(L'\\', 2);
+                return path.substr(2, end == std::wstring::npos ? std::wstring::npos : end - 2);
+            }
+            if (app::places::kind_of(path) == app::places::Kind::Network) return L"the network";
+            return path.substr(0, 2);
+        }
+
         std::wstring error_text(std::uint32_t error)
         {
             switch (error)
@@ -985,6 +1011,37 @@ namespace winrt::Dora::implementation
         });
         tab->busy_timer.Start();
 
+        // Network locations: say what is happening, and give up if the other side never answers
+        // (the OS can take a minute or more to time out; the late result is dropped).
+        const bool network = is_network_path(tab->path);
+        if (tab == m_active) LoadingText().Text(network ? L"Connecting to " + network_host(tab->path) + L"…" : L"Loading…");
+        if (tab->timeout_timer) tab->timeout_timer.Stop();
+        tab->timeout_timer = nullptr;
+        if (network)
+        {
+            tab->timeout_timer = m_dispatcher.CreateTimer();
+            tab->timeout_timer.IsRepeating(false);
+            tab->timeout_timer.Interval(std::chrono::seconds(30));
+            tab->timeout_timer.Tick([weak = get_weak(), weak_tab = std::weak_ptr<TabState>(tab), generation](auto&&, auto&&) {
+                auto self = weak.get();
+                auto t = weak_tab.lock();
+                if (!self || !t || t->generation != generation || t->loaded || (t->entries && !t->entries->empty())) return;
+                t->stop.request_stop();
+                ++t->generation; // whatever arrives later is dropped
+                t->loaded = true;
+                t->error = ERROR_SEM_TIMEOUT;
+                t->timing.clear();
+                self->SetBusy(*t, false);
+                if (t == self->m_active)
+                {
+                    self->ShowMessage(network_host(t->path) + L" isn't answering. Press F5 to try again.");
+                    self->TimingText().Text(L"");
+                    self->FileList().Opacity(1.0);
+                }
+            });
+            tab->timeout_timer.Start();
+        }
+
         LoadAsync(tab, generation);
     }
 
@@ -1240,7 +1297,7 @@ namespace winrt::Dora::implementation
             tab->select_after_load.clear();
         }
         // Keyboard focus belongs in the list after a navigation (type-ahead, arrows, Enter).
-        if (complete && PathBox().Visibility() == Visibility::Collapsed) FocusList();
+        if (complete && !TypingInBox()) FocusList();
     }
 
     void MainWindow::ShowActiveTab()
@@ -1276,7 +1333,7 @@ namespace winrt::Dora::implementation
         // Focus the list after the tab strip has finished its own focus handling, so keys like
         // Backspace and Enter work right after Ctrl+Tab / Ctrl+1..9 or a click on a tab.
         m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
-            if (auto self = weak.get(); self && self->PathBox().Visibility() == Visibility::Collapsed)
+            if (auto self = weak.get(); self && !self->TypingInBox())
                 self->FocusList();
         });
     }
@@ -1638,6 +1695,9 @@ namespace winrt::Dora::implementation
                 stack.pop_back();
                 if (auto box = node.try_as<TextBox>())
                 {
+                    // The first time the box is shown its template is only now applied, so the
+                    // Focus() above found nothing to focus: focus the text field itself.
+                    if (self->PathBox().Visibility() == Visibility::Visible) box.Focus(FocusState::Keyboard);
                     box.SelectAll();
                     return;
                 }
@@ -3187,6 +3247,15 @@ namespace winrt::Dora::implementation
     void MainWindow::HideDropHighlight()
     {
         DropHighlight().Visibility(Visibility::Collapsed);
+    }
+
+    bool MainWindow::TypingInBox()
+    {
+        // The path box is open, or a text field (search, rename, a dialog) has the keyboard:
+        // loading a folder must not pull focus away from it.
+        if (PathBox().Visibility() == Visibility::Visible) return true;
+        auto focused = Input::FocusManager::GetFocusedElement(Root().XamlRoot());
+        return focused && (focused.try_as<TextBox>() || focused.try_as<AutoSuggestBox>());
     }
 
     void MainWindow::FocusList()

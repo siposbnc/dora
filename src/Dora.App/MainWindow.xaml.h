@@ -42,6 +42,7 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Xaml::Controls::TextBlock header_text{ nullptr };
         Microsoft::UI::Xaml::Controls::ProgressRing header_ring{ nullptr };
         Microsoft::UI::Dispatching::DispatcherQueueTimer busy_timer{ nullptr }; // shows the spinner if loading is slow
+        Microsoft::UI::Dispatching::DispatcherQueueTimer timeout_timer{ nullptr }; // network locations: give up after a while
         bool busy = false;
         bool stale = false;  // list still shows the previous folder while the new one loads (dimmed)
         bool silent = false; // current load is a live-update refresh: no dimming/spinner, keep selection
@@ -246,6 +247,7 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        bool TypingInBox();
         bool InPlace() const;
         Microsoft::UI::Xaml::Controls::Button MakeSidebarButton(wchar_t const* glyph, std::wstring const& label);
         void BuildPinned();
