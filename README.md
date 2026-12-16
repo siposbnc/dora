@@ -8,7 +8,9 @@ Personal project. Native C++20 · C++/WinRT · WinUI 3 · MSIX.
 ## Docs
 
 - [Decisions](docs/decisions.md): stack, process model, packaging, tooling, scope
-- [MVP](docs/MVP.md): approved feature list
+- [MVP](docs/MVP.md): approved feature list (all MVP items built)
+- [Review notes](docs/review-notes.md): what changed lately and what to try
+- [Feedback](docs/feedback.md): your feedback items and their status
 - [Benchmarks](docs/benchmarks.md): measurement plan (deferred)
 - UI mockup: Claude Design canvas (private): https://claude.ai/artifact/B5QVYrLFmeLxP1eqyY4DVE
 
@@ -22,4 +24,4 @@ Windows App SDK C++ build tools, Windows SDK 10.0.26100. IDE: JetBrains Rider (o
 dora D:\some\folder
 ```
 
-Details: [docs/building.md](docs/building.md). Measurements so far: [docs/perf-notes.md](docs/perf-notes.md).
+Details, the installable package (MSIX + auto-update) and diagnostics: [docs/building.md](docs/building.md). Measurements so far: [docs/perf-notes.md](docs/perf-notes.md).

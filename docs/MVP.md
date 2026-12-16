@@ -19,24 +19,24 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 - [M] ✅ Tabs: new, close, reorder by dragging, duplicate, reopen closed tab (Ctrl+Shift+T)
 - [M] ✅ Restore the previous session (tabs + paths) on start and after a crash
-- [M] Address bar: clickable breadcrumb, switches to text on click; autocomplete;
+- [M] ✅ Address bar: clickable breadcrumb, switches to text on click; autocomplete;
   accepts `%ENVVARS%`, `shell:` paths (`shell:Downloads`), UNC paths, quoted paths
-- [M] Back / Forward / Up / Refresh, per-tab history, mouse buttons 4/5
-- [M] Sidebar: pinned folders (drag to pin), user folders, drives with free-space bar,
+- [M] ✅ Back / Forward / Up / Refresh, per-tab history, mouse buttons 4/5
+- [M] ✅ Sidebar: pinned folders (drag to pin), user folders, drives with free-space bar,
   This PC, Recycle Bin, Network locations
-- [M] Status bar: item count, selection count, selection size, free space
-- [M] Dual pane (side-by-side split, F6 to switch pane)
+- [M] ✅ Status bar: item count, selection count, selection size, free space
+- [M] ✅ Dual pane (side-by-side split, F6 to switch pane)
 - [S] Multiple windows; drag a tab out into a new window
 - [L] Workspaces (saved sets of tabs)
 
 ## 2. Views
 
-- [M] Details view: Name, Date modified, Type, Size, plus user-addable columns
+- [M] ✅ Details view: Name, Date modified, Type, Size, plus user-addable columns
   (Date created, Attributes, Extension)
-- [M] Icon view with thumbnails (small / medium / large)
-- [M] Sort by any column, folders first, natural sort identical to Explorer (`StrCmpLogicalW`)
-- [M] Toggles: hidden files, system files, file extensions
-- [M] Light / dark theme following the system, Mica backdrop
+- [M] ✅ Icon view with thumbnails (small / medium / large)
+- [M] ✅ Sort by any column, folders first, natural sort identical to Explorer (`StrCmpLogicalW`)
+- [M] ✅ Toggles: hidden files, system files, file extensions
+- [M] ✅ Light / dark theme following the system, Mica backdrop
 - [S] Group by (type, date, size)
 - [S] Per-folder remembered view settings
 - [S] Folder sizes (calculated in the background, cancellable)
@@ -44,33 +44,33 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 ## 3. Locations Dora can open
 
-- [M] Local drives, removable drives, UNC paths and mapped network drives
-- [M] This PC, Recycle Bin (view, restore, delete, empty)
-- [M] OneDrive and other cloud folders, with sync status; **never** downloads files just because a folder was listed
-- [M] Long paths (> 260 chars), Unicode names, symlinks/junctions (with loop protection)
+- [M] ✅ Local drives, removable drives, UNC paths and mapped network drives
+- [M] ✅ This PC, Recycle Bin (view, restore, delete, empty)
+- [M] ✅ OneDrive and other cloud folders, with sync status; **never** downloads files just because a folder was listed
+- [M] ✅ Long paths (> 260 chars), Unicode names, symlinks/junctions (with loop protection)
 - [S] Zip files as folders (through the shell namespace)
 - [S] Phones and cameras (MTP), Libraries
 - [L] FTP/SFTP/WebDAV, cloud APIs
 
 ## 4. Speed & reliability (built in from the start)
 
-- [M] Listing never runs on the UI thread; results appear as they arrive; navigating away cancels it
-- [M] Slow or offline network share: the UI keeps working, with a "connecting…" state and a timeout
-- [M] Live updates when files change on disk (change notifications, batched)
-- [M] Icon/thumbnail loading in the background with a cache; visible rows load first
-- [M] **Third-party thumbnail providers run in `Dora.ShellHost.exe`**, so a crash there does not take Dora down
-- [M] Local crash dumps + ETW logging
+- [M] ✅ Listing never runs on the UI thread; results appear as they arrive; navigating away cancels it
+- [M] ✅ Slow or offline network share: the UI keeps working, with a "connecting…" state and a timeout
+- [M] ✅ Live updates when files change on disk (change notifications, batched)
+- [M] ✅ Icon/thumbnail loading in the background with a cache; visible rows load first
+- [M] ✅ **Third-party thumbnail providers run in `Dora.ShellHost.exe`**, so a crash there does not take Dora down
+- [M] ✅ Local crash dumps + ETW logging
 - [S] Context-menu and preview handlers also isolated out-of-process
 
 ## 5. File operations
 
-- [M] Copy, cut, paste, delete to the Recycle Bin, permanent delete (Shift+Del),
+- [M] ✅ Copy, cut, paste, delete to the Recycle Bin, permanent delete (Shift+Del),
   rename inline (F2 selects the name without the extension), new folder, new text file
-- [M] Done through `IFileOperation`: Explorer-compatible conflict handling, elevation,
+- [M] ✅ Done through `IFileOperation`: Explorer-compatible conflict handling, elevation,
   Recycle Bin, progress, running in the background
-- [M] Clipboard and drag-and-drop compatible with Explorer and other apps, both directions
-- [M] Open, Open with…, Run as administrator, Properties (native dialog)
-- [M] Copy path (Ctrl+Shift+C), copy as path with quotes
+- [M] ✅ Clipboard and drag-and-drop compatible with Explorer and other apps, both directions
+- [M] ✅ Open, Open with…, Run as administrator, Properties (native dialog)
+- [M] ✅ Copy path (Ctrl+Shift+C), copy as path with quotes
 - [S] Undo / redo for rename, move, new item, delete-to-bin (Ctrl+Z / Ctrl+Y)
 - [S] Dora's own copy queue: pause/resume, retry failed items, verify after copy,
   continues past errors instead of stopping
@@ -78,7 +78,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 ## 6. Shell integration
 
-- [M] Right-click menu: the full native shell context menu, including third-party entries
+- [M] ✅ Right-click menu: the full native shell context menu, including third-party entries
 - [S] Preview pane (native preview handlers)
 - [S] "Open terminal here" (Windows Terminal profiles)
 - [S] "Open in Dora" in Explorer's Windows 11 context menu (needs the MSIX package)
@@ -87,24 +87,30 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 ## 7. Search
 
-- [M] Filter-as-you-type in the current folder (Ctrl+F or just start typing in a filter box)
-- [M] Type-ahead selection in the list (Explorer behaviour)
-- [M] Recursive name search under the current folder (wildcards, background, results stream in, cancellable)
+- [M] ✅ Filter-as-you-type in the current folder (Ctrl+F or just start typing in a filter box)
+- [M] ✅ Type-ahead selection in the list (Explorer behaviour)
+- [M] ✅ Recursive name search under the current folder (wildcards, background, results stream in, cancellable)
 - [S] Content search via Windows Search where indexed
 - [L] Instant system-wide search from a background indexer (USN journal/MFT)
 
 ## 8. Keyboard
 
-- [M] Explorer shortcuts: Ctrl+T/W/Tab, Ctrl+L/Alt+D/F4, Alt+←/→/↑, F2, F5, Del, Shift+Del,
+- [M] ✅ Explorer shortcuts: Ctrl+T/W/Tab, Ctrl+L/Alt+D/F4, Alt+←/→/↑, F2, F5, Del, Shift+Del,
   Alt+Enter, Ctrl+Shift+N, Ctrl+A, Enter, Backspace (= up a folder)
 - [S] Command palette (Ctrl+Shift+P) with every command
 - [S] User-remappable shortcuts
 
 ## 9. Settings & distribution
 
-- [M] Minimal settings page: start location, view toggles, theme
+- [M] ✅ Minimal settings page: start location, view toggles, theme
 - [L] Configurable Backspace behaviour (up / back)
-- [M] MSIX package, self-signed, auto-update via a local `.appinstaller`
+- [M] ✅ MSIX package, self-signed, auto-update via a local `.appinstaller`
+
+## Status (2026-12-16)
+
+All [M] items are built; see docs/review-notes.md for what to check by hand. Not verified by me:
+installing the MSIX on a clean machine (needs the certificate trusted, an admin step), and the
+"online-only" cloud icon (no online-only files on this PC).
 
 ## Explicitly NOT in MVP
 
