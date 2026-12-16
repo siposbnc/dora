@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Records Dora's ETW events (folder loads, refreshes, crashes).
+     wpr -start tools\dora.wprp -filemode   ... reproduce ...   wpr -stop dora.etl
+     Open dora.etl in Windows Performance Analyzer (Generic Events, provider "Dora"). -->
+<WindowsPerformanceRecorder Version="1.0">
+  <Profiles>
+    <EventCollector Id="DoraCollector" Name="Dora">
+      <BufferSize Value="64" />
+      <Buffers Value="16" />
+    </EventCollector>
+    <EventProvider Id="DoraProvider" Name="63d10ab6-80d6-4ea5-a24e-3d2989cdb180" Level="5" />
+    <Profile Id="Dora.Verbose.File" Name="Dora" Description="Dora file manager events" LoggingMode="File" DetailLevel="Verbose">
+      <Collectors>
+        <EventCollectorId Value="DoraCollector">
+          <EventProviders>
+            <EventProviderId Value="DoraProvider" />
+          </EventProviders>
+        </EventCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

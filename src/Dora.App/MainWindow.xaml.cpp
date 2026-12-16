@@ -11,6 +11,7 @@
 #include "dora/core/path_search.h"
 #include "dora/core/search.h"
 #include "Places.h"
+#include "Diagnostics.h"
 
 #include <algorithm>
 #include <functional>
@@ -257,6 +258,11 @@ namespace winrt::Dora::implementation
             {
                 const std::wstring_view arg{ argv[i] };
                 if (arg == L"--exit-after-load") m_exitAfterLoad = true;
+                else if (arg == L"--crash-test")
+                {
+                    // Checks that a crash leaves a dump in LocalState\crashes.
+                    Root().Loaded([](auto&&, auto&&) { throw hresult_error(E_FAIL, L"--crash-test"); });
+                }
                 else if (arg == L"--sort=size") m_startSort = { core::SortKey::Size, false, true };
                 else if (arg == L"--sort=modified") m_startSort = { core::SortKey::Modified, false, true };
                 else if (arg == L"--sort=name") m_startSort = { core::SortKey::Name, true, true };
@@ -1611,11 +1617,14 @@ namespace winrt::Dora::implementation
 
     void MainWindow::Log(wchar_t const* format, ...)
     {
-        if (!m_log) return;
+        wchar_t line[2048];
         va_list args;
         va_start(args, format);
-        std::vfwprintf(m_log, format, args);
+        std::vswprintf(line, std::size(line), format, args);
         va_end(args);
+        app::diag::Trace(line); // ETW (provider "Dora"), see Diagnostics.h
+        if (!m_log) return;
+        std::fputws(line, m_log);
         std::fflush(m_log);
     }
 

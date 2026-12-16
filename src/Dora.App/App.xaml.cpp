@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include "Diagnostics.h"
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -9,6 +10,12 @@ namespace winrt::Dora::implementation
 {
     App::App()
     {
+        ::dora::app::diag::Install();
+        // XAML ends the process with a fail-fast after this, which no exception filter sees:
+        // write the crash dump here.
+        UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e) {
+            ::dora::app::diag::WriteDump(std::wstring{ e.Message() });
+        });
 #if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e) {
             if (IsDebuggerPresent())
