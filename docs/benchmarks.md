@@ -1,6 +1,6 @@
 # Dora — Performance & Reliability Measurement Plan
 
-> **Status: deferred.** Not executed yet. Kept here so the work is ready when needed.
+> **Status:** M8 (memory) measured 2026-12-16, see "Results" at the end. The rest is still deferred.
 > Every claim that Dora is "faster" or "more reliable" than File Explorer must come from this plan.
 
 ## 1. What we compare
@@ -50,3 +50,39 @@ Record Windows build, hardware, disk type, and Dora commit for every run.
 ## 5. Pass criteria
 
 To be set after the first baseline run against Explorer.
+
+## Results
+
+### M8 Memory (2026-12-16)
+
+Machine: Intel Core i9-9900K, 32 GB, Windows build 26300. Dora at commit e8c8d59 (Release).
+Corpus: D:\Dev\dora-corpus. Script: `./tools/bench-memory.ps1` (starts Dora on each folder, waits
+until it is listed, 4 s to settle, median of 3 runs). "Private WS" is the private working set, the
+"Memory" column of Task Manager.
+
+| Case | Private WS | Private bytes | Thumbnail process |
+|---|---|---|---|
+| Empty folder (just started) | 32 MB | 92 MB | not running |
+| 1,000 files | 54 MB | 121 MB | not running |
+| 10,000 files | 53 MB | 119 MB | not running |
+| 100,000 files | 64 MB | 132 MB | not running |
+
+Single runs, driven with keys in one window:
+
+| Case | Private WS | Private bytes | Thumbnail process |
+|---|---|---|---|
+| 100k files, medium icons | 75 MB | 143 MB | not running (no pictures) |
+| 9 pictures, medium icons | 83 MB | 151 MB | 3 MB |
+| 9 pictures, large icons | 56 MB | 120 MB | 3 MB |
+| 10 tabs (9 x Home, 1 x 10k files) | 74 MB | 144 MB | 3 MB |
+| 4 splits, 13 tabs | 81 MB | 150 MB | 3 MB |
+
+Leak check (one window, folder changes between 10k and 1k files): 35 MB at start, 60 MB after
+20 changes, then flat: 61, 62, 62, 62, 62 MB after 40-120 changes, and 62 MB after a visit to the
+100k folder and back. No growth after the first folders' icons and type names are cached.
+
+Reading: the list is virtualised (only visible rows exist), so 100x more files costs about 10 MB
+more. Most of the rest is WinUI itself (an empty window is ~32 MB). File Explorer was not measured:
+its windows live inside the shared explorer.exe process, so a fair number needs the per-window
+method from section 4.
+
