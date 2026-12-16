@@ -226,6 +226,7 @@ namespace winrt::Dora::implementation
         const bool maximized = wp.showCmd == SW_SHOWMAXIMIZED || (wp.flags & WPF_RESTORETOMAXIMIZED) != 0;
         wchar_t text[96];
         swprintf_s(text, L"%ld,%ld,%ld,%ld,%d", r.left, r.top, r.right, r.bottom, maximized ? 1 : 0);
+        Log(L"placement\tsave\t%s\n", text);
         try
         {
             Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"windowPlacement", box_value(hstring{ text }));
@@ -250,7 +251,11 @@ namespace winrt::Dora::implementation
         }
         RECT r{};
         int maximized = 0;
-        if (text.empty() || swscanf_s(text.c_str(), L"%ld,%ld,%ld,%ld,%d", &r.left, &r.top, &r.right, &r.bottom, &maximized) != 5) return;
+        if (text.empty() || swscanf_s(text.c_str(), L"%ld,%ld,%ld,%ld,%d", &r.left, &r.top, &r.right, &r.bottom, &maximized) != 5)
+        {
+            Log(L"placement\tnone saved\n");
+            return;
+        }
         if (r.right - r.left < 200 || r.bottom - r.top < 150) return;
         // The title bar must be on a screen that still exists, or the window could not be grabbed.
         const POINT grab{ r.left + std::min<LONG>(120, (r.right - r.left) / 2), r.top + 12 };
@@ -266,6 +271,9 @@ namespace winrt::Dora::implementation
         ::SetWindowPlacement(m_hwnd, &wp);
         ::SetWindowPlacement(m_hwnd, &wp);
         m_startMaximized = maximized != 0;
+        RECT now{};
+        ::GetWindowRect(m_hwnd, &now);
+        Log(L"placement\trestore\t%s\tnow=%ld,%ld,%ld,%ld\n", text.c_str(), now.left, now.top, now.right, now.bottom);
     }
 
     void MainWindow::ShowRestored()
@@ -278,124 +286,43 @@ namespace winrt::Dora::implementation
         MainWindowT::InitializeComponent();
 
         ConfigureWindow();
-        // New tabs should appear at once with their name: TabView's list fades new items in by
-        // default, which made the name show up after the folder content.
-        Tabs().Loaded([this](auto&&, auto&&) {
-            std::vector<DependencyObject> stack{ Tabs() };
-            while (!stack.empty())
-            {
-                auto node = stack.back();
-                stack.pop_back();
-                if (auto list = node.try_as<ListView>())
-                {
-                    list.ItemContainerTransitions(Media::Animation::TransitionCollection{});
-                    return;
-                }
-                const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
-                for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
-            }
-        });
         // 32 px source icons on scaled displays (downscaled crisply), 16 px at 100%.
-        HWND hwnd{};
-        m_inner.as<::IWindowNative>()->get_WindowHandle(&hwnd);
-        for (auto& source : m_sources) source = make_self<app::FileListSource>(hwnd && ::GetDpiForWindow(hwnd) > 96);
-        m_source = m_sources[0];
-        FileList().ItemsSource(m_sources[0].as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
-        FileList2().ItemsSource(m_sources[1].as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
-
+        m_hiDpiIcons = m_hwnd && ::GetDpiForWindow(m_hwnd) > 96;
+        m_detailsTemplate = Root().Resources().Lookup(box_value(L"DetailsTemplate")).as<DataTemplate>();
+        m_detailsStyle = Root().Resources().Lookup(box_value(L"DetailsItemStyle")).as<Style>();
         LoadSettings();
-        ApplyTheme();
-        ApplyColumns();
-        m_detailsTemplate = FileList().ItemTemplate();
-        m_detailsStyle = FileList().ItemContainerStyle();
-        ApplyView();
+        BuildCommands();
         {
-            // Views like Explorer: Ctrl+Shift+2/3/4 = large/medium/small icons, Ctrl+Shift+6 = details.
-            using Windows::System::VirtualKey;
-            const std::pair<VirtualKey, std::int32_t> views[]{
-                { VirtualKey::Number2, 3 }, { VirtualKey::Number3, 2 }, { VirtualKey::Number4, 1 }, { VirtualKey::Number6, 0 } };
-            for (auto const& [key, mode] : views)
-            {
-                Input::KeyboardAccelerator accelerator;
-                accelerator.Key(key);
-                accelerator.Modifiers(Windows::System::VirtualKeyModifiers::Control | Windows::System::VirtualKeyModifiers::Shift);
-                accelerator.Invoked([this, mode](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
-                    SetViewMode(mode);
-                    args.Handled(true);
-                });
-                Root().KeyboardAccelerators().Append(accelerator);
-            }
-        }
-        {
-            // Choose columns: right-click the column labels, or ... > Columns.
-            MenuFlyout header_menu;
-            BuildColumnsMenu(header_menu.Items());
-            ColumnHeader().ContextFlyout(header_menu);
+            // Choose columns: ... > Columns (each split's column labels get their own menu).
             MenuFlyoutSubItem columns;
             columns.Text(L"Columns");
             BuildColumnsMenu(columns.Items());
             ViewMenu().Items().InsertAt(3, columns);
         }
-        Root().ActualThemeChanged([this](auto&&, auto&&) { ApplyTheme(); }); // Windows switched light/dark
-        {
-            Input::KeyboardAccelerator settings;
-            settings.Key(static_cast<Windows::System::VirtualKey>(188)); // ","
-            settings.Modifiers(Windows::System::VirtualKeyModifiers::Control);
-            settings.Invoked([this](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
-                OpenSettings();
-                args.Handled(true);
+        // The first split; the session may add more (RestoreSession).
+        m_layout = core::SplitLayout{};
+        CreatePane(0);
+        m_pane = 0;
+        m_source = P().source;
+        RebuildLayout();
+        ApplyTheme();
+        ApplyColumns();
+        ApplyView();
+        ApplyKeyTexts();
+        SplitHost().SizeChanged([this](auto&&, auto&&) { UpdateCaptionRegions(); });
+        // SetTitleBar re-applies its own region when the mark's area changes: add the tab strips again.
+        LogoArea().SizeChanged([this](auto&&, auto&&) {
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+                if (auto self = weak.get()) self->UpdateCaptionRegions();
             });
-            Root().KeyboardAccelerators().Append(settings);
-        }
+        });
+        Root().ActualThemeChanged([this](auto&&, auto&&) { ApplyTheme(); }); // Windows switched light/dark
         BuildPlaces();
         PinDropZone().DragEnter([this](IInspectable const&, DragEventArgs const& args) { FetchDragSources(args.DataView()); });
         LoadDrivesAsync();
 
-        // Both panes' lists. handledEventsToo: the rows handle pointer input themselves.
-        for (auto const& list : { FileList(), FileList2() })
-        {
-            list.AddHandler(UIElement::PointerPressedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerPressed }), true);
-            list.AddHandler(UIElement::PointerMovedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
-            list.AddHandler(UIElement::PointerReleasedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
-            list.PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
-            // Preview (before the list): the list would otherwise turn Enter into "select only the
-            // focused row" before we open the selection.
-            list.PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
-            list.GotFocus([this](IInspectable const& sender, auto&&) {
-                // Tab into the other pane makes it active (focus moving there by itself, e.g. when
-                // the active list's rows are replaced, does not).
-                if (IsOtherList(sender) && (::GetKeyState(VK_TAB) & 0x8000)) SwitchPane(1 - m_pane);
-                UpdateFocusVisual();
-            });
-            list.DragLeave([this](auto&&, auto&&) {
-                DragHoverEnd();
-                HideDropHighlight();
-            });
-            list.LostFocus([this](auto&&, auto&&) {
-                m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
-            });
-        }
-        FocusSink().KeyDown([this](IInspectable const&, KeyRoutedEventArgs const& args) {
-            // Empty folder: only going up makes sense.
-            const auto key = args.Key();
-            const bool modifiers = ::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0;
-            if (!modifiers && (key == Windows::System::VirtualKey::Back || key == Windows::System::VirtualKey::Left))
-            {
-                GoUp();
-                args.Handled(true);
-            }
-        });
-        {
-            // F6: two panes (if not yet), then switch between them.
-            Input::KeyboardAccelerator f6;
-            f6.Key(Windows::System::VirtualKey::F6);
-            f6.Invoked([this](auto&&, Input::KeyboardAcceleratorInvokedEventArgs const& args) {
-                if (!m_dual) EnableTwoPanes();
-                else SwitchPane(1 - m_pane);
-                args.Handled(true);
-            });
-            Root().KeyboardAccelerators().Append(f6);
-        }
+        // Every keyboard command, wherever the focus is (OnWindowKeyDown decides what applies).
+        Root().PreviewKeyDown({ this, &MainWindow::OnWindowKeyDown });
 
         // Type-ahead selection: letters typed anywhere outside a text box pick a row.
         Root().AddHandler(UIElement::CharacterReceivedEvent(),
@@ -438,28 +365,15 @@ namespace winrt::Dora::implementation
         m_useSession = !m_exitAfterLoad && !m_sessionFile.empty();
         if (m_useSession && m_startMode == 0) RestoreSession(start);
         else AddTab(start.empty() ? StartLocation() : start, m_startSort, true);
-        bool two_panes = false;
-        try
-        {
-            auto two = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"twoPanes");
-            two_panes = m_useSession && two && unbox_value<bool>(two);
-        }
-        catch (...)
-        {
-        }
-        if (two_panes)
-        {
-            // Once the window is up and the restored tab is current.
-            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
-                if (auto self = weak.get()) self->EnableTwoPanes();
-            });
-        }
+        UpdatePaneLooks();
     }
 
     void MainWindow::ConfigureWindow()
     {
         ExtendsContentIntoTitleBar(true);
-        SetTitleBar(DragRegion()); // only the empty strip after the tabs drags the window
+        // The mark drags the window; so does the empty strip after each top split's tabs
+        // (UpdateCaptionRegions adds those).
+        SetTitleBar(LogoArea());
 
         auto title_bar = AppWindow().TitleBar();
         title_bar.PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
@@ -473,9 +387,8 @@ namespace winrt::Dora::implementation
         AppWindow().Resize({ ::MulDiv(1360, static_cast<int>(dpi), 96), ::MulDiv(860, static_cast<int>(dpi), 96) });
         RestorePlacement();
 
-        // Keep tabs out from under the caption buttons.
-        const double scale = dpi / 96.0;
-        TitleBar().Padding(ThicknessHelper::FromLengths(16, 0, title_bar.RightInset() / scale, 0));
+        // Keep the top-right split's tabs out from under the caption buttons (UpdateCaptionRegions).
+        m_captionInset = title_bar.RightInset() / (dpi / 96.0);
     }
 
     void MainWindow::BuildPlaces()
@@ -781,10 +694,12 @@ namespace winrt::Dora::implementation
 
     // ---- tabs --------------------------------------------------------------------------------
 
-    MainWindow::TabPtr MainWindow::AddTab(std::wstring path, core::SortOrder sort, bool select, std::int32_t insert_at)
+    MainWindow::TabPtr MainWindow::AddTab(std::wstring path, core::SortOrder sort, bool select, std::int32_t insert_at, std::int32_t pane_id)
     {
         auto tab = std::make_shared<TabState>();
         tab->id = m_nextTabId++;
+        tab->pane = pane_id >= 0 && PaneById(static_cast<std::uint32_t>(pane_id)) ? static_cast<std::uint32_t>(pane_id) : m_pane;
+        auto& pane = *PaneById(tab->pane);
         tab->path = trim_trailing_slash(std::move(path));
         tab->sort = sort;
 
@@ -837,15 +752,19 @@ namespace winrt::Dora::implementation
             item, [weak_tab = std::weak_ptr<TabState>(tab)]() { auto t = weak_tab.lock(); return t ? t->path : std::wstring{}; },
             [weak = get_weak(), weak_tab = std::weak_ptr<TabState>(tab)]() {
                 auto self = weak.get();
-                if (auto t = weak_tab.lock(); self && t && t != self->m_active) self->Tabs().SelectedItem(t->item);
+                if (auto t = weak_tab.lock(); self && t && t != self->m_active) self->ActivateTab(t);
             });
         UpdateTabHeader(*tab);
 
-        auto items = Tabs().TabItems();
+        auto items = pane.Tabs.TabItems();
         if (insert_at >= 0 && static_cast<std::uint32_t>(insert_at) < items.Size()) items.InsertAt(static_cast<std::uint32_t>(insert_at), item);
         else items.Append(item);
 
-        if (select) Tabs().SelectedItem(item); // -> OnTabSelectionChanged -> ActivateTab
+        if (select)
+        {
+            if (pane.id != m_pane) SwitchPane(pane.id, false);
+            pane.Tabs.SelectedItem(item); // -> OnTabSelectionChanged -> ActivateTab
+        }
         SaveSession();
         return tab;
     }
@@ -861,44 +780,51 @@ namespace winrt::Dora::implementation
         }
 
         tab->stop.request_stop();
-        m_nextActive = nullptr;
-        ReleasePaneOf(tab); // two panes: a pane showing it gets another tab
-        auto items = Tabs().TabItems();
+        auto* pane = PaneById(tab->pane);
+        if (!pane) return;
+        auto items = pane->Tabs.TabItems();
         std::uint32_t index = 0;
         const bool found = items.IndexOf(tab->item, index);
         m_closed.push_front({ index, tab->path, tab->back, tab->forward, tab->sort });
         if (m_closed.size() > max_closed_tabs) m_closed.pop_back();
-        const bool was_active = tab == m_active;
         if (tab->busy_timer) tab->busy_timer.Stop();
         tab->watcher.reset();
         m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), tab), m_tabs.end());
-        if (found) items.RemoveAt(index);
 
-        if (was_active && m_nextActive)
+        if (items.Size() <= 1)
         {
-            auto next = std::exchange(m_nextActive, nullptr);
-            m_active = nullptr; // the closed tab must not count as current
-            if (next->item) Tabs().SelectedItem(next->item);
-            if (m_active != next) ActivateTab(next);
+            // The split's last tab: the split closes (the window has other tabs, in other splits).
+            if (found) items.RemoveAt(index);
+            pane->tab = nullptr;
+            ClosePane(pane->id, false);
+            SaveSession();
+            return;
         }
-        else if (was_active && items.Size() > 0)
+
+        const bool was_shown = pane->tab == tab;
+        if (was_shown) pane->tab = nullptr;
+        if (tab == m_active) m_active = nullptr; // the closed tab must not count as current
+        if (found) items.RemoveAt(index);
+        if (was_shown)
         {
             // Removing the selected item may or may not make TabView select a neighbour (and raise
-            // SelectionChanged). Either way, make sure the tab that ends up selected is the active one.
-            auto next = TabFor(Tabs().SelectedItem());
+            // SelectionChanged). Either way, make sure the split shows the tab that ends up selected.
+            auto next = TabFor(pane->Tabs.SelectedItem());
             if (!next)
             {
-                SelectTabAt(static_cast<std::int32_t>(std::min(index, items.Size() - 1)));
-                next = TabFor(Tabs().SelectedItem());
+                pane->Tabs.SelectedIndex(static_cast<std::int32_t>(std::min(index, items.Size() - 1)));
+                next = TabFor(pane->Tabs.SelectedItem());
             }
-            if (next && next != m_active) ActivateTab(next);
+            if (next && pane->tab != next) ShowTabInPane(*pane, next);
         }
         SaveSession();
     }
 
     void MainWindow::CloseOtherTabs(TabPtr const& keep, bool only_to_the_right)
     {
-        auto items = Tabs().TabItems();
+        auto* pane = PaneById(keep->pane);
+        if (!pane) return;
+        auto items = pane->Tabs.TabItems();
         std::uint32_t keep_index = 0;
         if (!items.IndexOf(keep->item, keep_index)) return;
         std::vector<TabPtr> doomed;
@@ -907,15 +833,15 @@ namespace winrt::Dora::implementation
             if (i == keep_index || (only_to_the_right && i < keep_index)) continue;
             if (auto t = TabFor(items.GetAt(i))) doomed.push_back(t);
         }
-        Tabs().SelectedItem(keep->item);
+        ActivateTab(keep);
         for (auto const& t : doomed) CloseTab(t);
     }
 
     void MainWindow::DuplicateTab(TabPtr const& tab)
     {
         std::uint32_t index = 0;
-        Tabs().TabItems().IndexOf(tab->item, index);
-        auto copy = AddTab(tab->path, tab->sort, true, static_cast<std::int32_t>(index + 1));
+        if (auto* pane = PaneById(tab->pane)) pane->Tabs.TabItems().IndexOf(tab->item, index);
+        auto copy = AddTab(tab->path, tab->sort, true, static_cast<std::int32_t>(index + 1), static_cast<std::int32_t>(tab->pane));
         copy->back = tab->back;
         copy->forward = tab->forward;
         UpdateHeader();
@@ -942,15 +868,17 @@ namespace winrt::Dora::implementation
 
     void MainWindow::ActivateTab(TabPtr const& tab)
     {
-        if (!tab || tab == m_active) return;
-        if (m_dual && tab == m_paneTabs[1 - m_pane])
+        if (!tab) return;
+        if (tab->pane != m_pane && PaneById(tab->pane)) SwitchPane(tab->pane); // its split becomes the active one
+        if (tab == m_active) return;
+        if (tab->item && Tabs().SelectedItem() != tab->item)
         {
-            SwitchPane(1 - m_pane); // already on screen in the other pane
-            return;
+            Tabs().SelectedItem(tab->item); // -> OnTabSelectionChanged -> here again
+            if (tab == m_active) return;
         }
         if (m_active) m_active->first_visible = FirstVisibleIndex();
         m_active = tab;
-        m_paneTabs[m_pane] = tab;
+        P().tab = tab;
         HidePathBox();
         ShowActiveTab();
         if (tab->generation == 0) StartLoad(tab); // first time this tab is shown (e.g. restored at start-up)
@@ -985,10 +913,10 @@ namespace winrt::Dora::implementation
         tab.busy = busy;
         tab.header_ring.IsActive(busy);
         tab.header_ring.Visibility(busy ? Visibility::Visible : Visibility::Collapsed);
-        if (m_active.get() == &tab)
+        if (auto* pane = PaneShowing(tab))
         {
             const bool nothing_yet = !tab.entries || tab.entries->empty();
-            LoadingPanel().Visibility(busy && nothing_yet ? Visibility::Visible : Visibility::Collapsed);
+            pane->LoadingPanel.Visibility(busy && nothing_yet ? Visibility::Visible : Visibility::Collapsed);
         }
     }
 
@@ -1033,11 +961,11 @@ namespace winrt::Dora::implementation
             menu.Items().Append(entry);
         };
         add(L"Duplicate tab", nullptr, [](MainWindow& w, TabPtr const& t) { w.DuplicateTab(t); });
-        add(L"Close tab", L"Ctrl+W", [](MainWindow& w, TabPtr const& t) { w.CloseTab(t); });
+        add(L"Close tab", KeysText(L"tab.close").c_str(), [](MainWindow& w, TabPtr const& t) { w.CloseTab(t); });
         add(L"Close other tabs", nullptr, [](MainWindow& w, TabPtr const& t) { w.CloseOtherTabs(t, false); });
         add(L"Close tabs to the right", nullptr, [](MainWindow& w, TabPtr const& t) { w.CloseOtherTabs(t, true); });
         menu.Items().Append(MenuFlyoutSeparator{});
-        add(L"Reopen closed tab", L"Ctrl+Shift+T", [](MainWindow& w, TabPtr const&) { w.ReopenClosedTab(); });
+        add(L"Reopen closed tab", KeysText(L"tab.reopen").c_str(), [](MainWindow& w, TabPtr const&) { w.ReopenClosedTab(); });
         return menu;
     }
 
@@ -1046,11 +974,68 @@ namespace winrt::Dora::implementation
         m_restoring = true;
         if (auto session = core::load_session_file(m_sessionFile); session && !session->tabs.empty())
         {
-            for (auto const& t : session->tabs) AddTab(t.path, t.sort, false);
-            if (extra_path.empty()) SelectTabAt(static_cast<std::int32_t>(session->active));
+            // The splits first (each must end up with at least one tab, or it is dropped).
+            std::optional<core::SplitLayout> layout;
+            if (!session->layout.empty()) layout = core::SplitLayout::parse(session->layout);
+            if (layout)
+            {
+                for (auto id : layout->panes())
+                {
+                    const bool used = std::any_of(session->tabs.begin(), session->tabs.end(), [&](auto const& t) { return t.pane == id; });
+                    if (!used) layout->remove(id);
+                }
+                m_layout = *layout;
+                for (auto id : m_layout.panes())
+                {
+                    if (!PaneById(id)) CreatePane(id);
+                }
+                if (!m_layout.contains(0))
+                {
+                    // Split 0 was closed in that session (it has no tabs yet): drop it.
+                    m_panes.erase(0);
+                    m_pane = m_layout.panes().front();
+                    m_source = P().source;
+                }
+                RebuildLayout();
+                ApplyView();
+                ApplyColumns();
+            }
+            for (auto const& t : session->tabs)
+                AddTab(t.path, t.sort, false, -1, layout && m_layout.contains(t.pane) ? static_cast<std::int32_t>(t.pane) : static_cast<std::int32_t>(m_pane));
+            // Each split's current tab (tabs were added in session order, so indices match m_tabs).
+            const auto panes = m_layout.panes();
+            for (std::size_t p = 0; p < panes.size(); ++p)
+            {
+                auto* pane = PaneById(panes[p]);
+                std::size_t index = p < session->pane_tabs.size() ? session->pane_tabs[p] : SIZE_MAX;
+                TabPtr shown = index < m_tabs.size() && m_tabs[index]->pane == pane->id ? m_tabs[index] : nullptr;
+                if (!shown)
+                {
+                    for (auto const& t : m_tabs)
+                    {
+                        if (t->pane == pane->id)
+                        {
+                            shown = t;
+                            break;
+                        }
+                    }
+                }
+                if (shown && pane->id != m_pane && extra_path.empty()) ShowTabInPane(*pane, shown);
+            }
+            if (extra_path.empty() && session->active < m_tabs.size()) ActivateTab(m_tabs[session->active]);
         }
         if (!extra_path.empty()) AddTab(extra_path, m_startSort, true);
         if (m_tabs.empty()) AddTab(known_folder(FOLDERID_Profile), m_startSort, true);
+        // Any split left without a tab shows the first tab of its own, or closes.
+        for (auto id : m_layout.panes())
+        {
+            auto* pane = PaneById(id);
+            if (pane && !pane->tab)
+            {
+                if (pane->Tabs.TabItems().Size() > 0) ShowTabInPane(*pane, TabFor(pane->Tabs.TabItems().GetAt(0)));
+            }
+        }
+        if (!m_active) ActivateTab(m_tabs.front());
         m_restoring = false;
         SaveSession();
     }
@@ -1059,13 +1044,26 @@ namespace winrt::Dora::implementation
     {
         if (!m_useSession || m_restoring) return;
         core::Session session;
-        auto items = Tabs().TabItems();
-        for (std::uint32_t i = 0; i < items.Size(); ++i)
+        const auto panes = m_layout.panes();
+        for (auto id : panes)
         {
-            if (auto t = TabFor(items.GetAt(i))) session.tabs.push_back({ t->path, t->sort });
+            auto* pane = PaneById(id);
+            if (!pane) continue;
+            auto items = pane->Tabs.TabItems();
+            std::size_t shown = SIZE_MAX;
+            for (std::uint32_t i = 0; i < items.Size(); ++i)
+            {
+                if (auto t = TabFor(items.GetAt(i)))
+                {
+                    if (t == pane->tab) shown = session.tabs.size();
+                    if (t == m_active) session.active = session.tabs.size();
+                    session.tabs.push_back({ t->path, t->sort, id });
+                }
+            }
+            session.pane_tabs.push_back(shown == SIZE_MAX ? 0 : shown);
         }
-        const auto selected = Tabs().SelectedIndex();
-        session.active = selected < 0 ? 0 : static_cast<std::size_t>(selected);
+        if (panes.size() > 1) session.layout = m_layout.serialize();
+        else session.pane_tabs.clear();
         if (!core::save_session_file(m_sessionFile, session)) Log(L"session\tsave failed\terror=%lu\n", ::GetLastError());
     }
 
@@ -1129,7 +1127,7 @@ namespace winrt::Dora::implementation
         tab->error = 0;
         tab->first_shown = false;
         tab->timing = L"Loading…";
-        if (tab == m_active) TimingText().Text(tab->timing);
+        if (auto* pane = PaneShowing(*tab)) pane->TimingText.Text(tab->timing);
 
         // Spinner only when loading is noticeably slow; fast folders would just flicker.
         SetBusy(*tab, false);
@@ -1160,7 +1158,7 @@ namespace winrt::Dora::implementation
         // Network locations: say what is happening, and give up if the other side never answers
         // (the OS can take a minute or more to time out; the late result is dropped).
         const bool network = is_network_path(tab->path);
-        if (tab == m_active) LoadingText().Text(network ? L"Connecting to " + network_host(tab->path) + L"…" : L"Loading…");
+        if (auto* pane = PaneShowing(*tab)) pane->LoadingText.Text(network ? L"Connecting to " + network_host(tab->path) + L"…" : L"Loading…");
         if (tab->timeout_timer) tab->timeout_timer.Stop();
         tab->timeout_timer = nullptr;
         if (network)
@@ -1365,6 +1363,15 @@ namespace winrt::Dora::implementation
 
     void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete, bool preserve_view)
     {
+        // A tab on screen in a split that is not active: update that split as if it were.
+        if (tab != m_active)
+        {
+            if (auto* pane = PaneShowing(*tab))
+            {
+                WithPane(*pane, [&]() { PublishSnapshot(tab, std::move(snapshot), complete, preserve_view); });
+                return;
+            }
+        }
         if (preserve_view && tab == m_active)
         {
             // Live update: keep what the person sees and has selected, matched by name, since
@@ -1414,7 +1421,6 @@ namespace winrt::Dora::implementation
         {
             tab->entries = std::move(snapshot); // inactive tab: just keep it current
             tab->loaded = true;
-            if (m_dual && tab == m_paneTabs[1 - m_pane]) RefreshOtherPane();
             return;
         }
 
@@ -1435,7 +1441,6 @@ namespace winrt::Dora::implementation
         }
         if (tab != m_active)
         {
-            if (m_dual && tab == m_paneTabs[1 - m_pane]) RefreshOtherPane(); // on screen in the other pane
             return; // otherwise shown when the tab is selected
         }
 
@@ -1512,7 +1517,7 @@ namespace winrt::Dora::implementation
         std::swprintf(timing, std::size(timing), L"sorted in %.0f ms · on screen %.0f ms", ms(done - start),
                       ms(clock::now() - start));
         tab->timing = tab->free_text.empty() ? std::wstring{ timing } : tab->free_text + L"  ·  " + timing;
-        if (tab == self->m_active) self->TimingText().Text(tab->timing);
+        if (auto* pane = self->PaneShowing(*tab)) pane->TimingText.Text(tab->timing);
         self->Log(L"sort\titems=%zu\tsort_ms=%.1f\ttotal_ms=%.1f\n", sorted->size(), ms(done - start),
                   ms(clock::now() - start));
     }
@@ -1604,15 +1609,18 @@ namespace winrt::Dora::implementation
         if (segments.empty()) segments.emplace_back(path, path);
         ModifiedHeaderText().Text(app::places::kind_of(path) == app::places::Kind::RecycleBin ? L"Deleted" : L"Modified");
 
-        Title(segments.back().first + L" - Dora");
+        if (!m_scoped) Title(segments.back().first + L" - Dora");
 
         auto crumbs = Breadcrumb().Children();
         crumbs.Clear();
         auto faint = app_resource<Media::Brush>(L"DoraFaintBrush");
         auto divider = app_resource<Media::Brush>(L"DoraDividerBrush");
 
-        // Show at most the last three ancestors; the full path is one Ctrl+L away.
-        const std::size_t first = segments.size() > 4 ? segments.size() - 4 : 0;
+        // Show at most the last three ancestors (one in a narrow split, none in a very narrow one,
+        // so the folder's own name always fits); the full path is one Ctrl+L away.
+        const double card_width = P().Card.ActualWidth();
+        const std::size_t ancestors = card_width > 0 && card_width < 560 ? 0 : P().narrow ? 1 : 3;
+        const std::size_t first = segments.size() > ancestors + 1 ? segments.size() - ancestors - 1 : 0;
         if (first > 0)
         {
             TextBlock more;
@@ -1650,6 +1658,7 @@ namespace winrt::Dora::implementation
         heading.Text(segments.back().first);
         heading.FontSize(22);
         heading.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
+        heading.Foreground(P().heading); // full strength in the active split, dimmed in the others
         heading.VerticalAlignment(VerticalAlignment::Center);
         heading.Margin(ThicknessHelper::FromLengths(6, 0, 0, 2));
         crumbs.Append(heading);
@@ -1929,8 +1938,14 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::OnFileListSelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
+    void MainWindow::OnFileListSelectionChanged(IInspectable const& sender, SelectionChangedEventArgs const& args)
     {
+        // A split that is not active (its rows were replaced): update its footer, not the active one's.
+        if (auto* pane = PaneOfElement(sender); pane && pane->id != m_pane && !m_scoped)
+        {
+            WithPane(*pane, [&]() { OnFileListSelectionChanged(sender, args); });
+            return;
+        }
         UpdateCounts();
         UpdateChecks();
         // After the list has applied the new selection state to the focused row.
@@ -2241,6 +2256,9 @@ namespace winrt::Dora::implementation
     void MainWindow::OnTabItemsChanged(TabView const&, Windows::Foundation::Collections::IVectorChangedEventArgs const&)
     {
         SaveSession(); // order changed (drag to reorder), or a tab was added/removed
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            if (auto self = weak.get()) self->UpdateCaptionRegions(); // the empty strip after the tabs moved
+        });
     }
 
     void MainWindow::OnBackAccelerator(Accelerator const&, AcceleratorArgs const& args)
@@ -2398,15 +2416,15 @@ namespace winrt::Dora::implementation
         if (single_folder)
             add(items, L"Open in new tab", L"\uE8A7", nullptr, [first_path](MainWindow& w) { w.AddTab(first_path, w.m_active->sort, true); });
         if (single_file)
-            add(items, L"Open with…", L"\uE7AC", L"Alt+Enter", [first_path](MainWindow& w) { app::shell::OpenWith(w.m_hwnd, first_path); });
+            add(items, L"Open with…", L"\uE7AC", KeysText(L"file.openWith").c_str(), [first_path](MainWindow& w) { app::shell::OpenWith(w.m_hwnd, first_path); });
         items.Append(MenuFlyoutSeparator{});
-        add(items, L"Cut", L"\uE8C6", L"Ctrl+X", [](MainWindow& w) { w.CopySelection(true); });
-        add(items, L"Copy", L"\uE8C8", L"Ctrl+C", [](MainWindow& w) { w.CopySelection(false); });
-        add(items, L"Delete", L"\uE74D", L"Del", [](MainWindow& w) { w.DeleteSelection(false); });
+        add(items, L"Cut", L"\uE8C6", KeysText(L"file.cut").c_str(), [](MainWindow& w) { w.CopySelection(true); });
+        add(items, L"Copy", L"\uE8C8", KeysText(L"file.copy").c_str(), [](MainWindow& w) { w.CopySelection(false); });
+        add(items, L"Delete", L"\uE74D", KeysText(L"file.delete").c_str(), [](MainWindow& w) { w.DeleteSelection(false); });
         if (single)
-            add(items, L"Rename", L"\uE8AC", L"F2", [](MainWindow& w) { w.BeginRename(w.List().SelectedIndex()); });
+            add(items, L"Rename", L"\uE8AC", KeysText(L"file.rename").c_str(), [](MainWindow& w) { w.BeginRename(w.List().SelectedIndex()); });
         items.Append(MenuFlyoutSeparator{});
-        add(items, L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
+        add(items, L"Copy path", L"\uE71B", KeysText(L"file.copyPath").c_str(), [](MainWindow& w) { w.CopyPaths(false); });
         if (single_folder)
         {
             if (IsPinned(first_path)) add(items, L"Unpin from sidebar", L"\uE77A", nullptr, [first_path](MainWindow& w) { w.SetPinned(first_path, false); });
@@ -2428,7 +2446,7 @@ namespace winrt::Dora::implementation
         add(more.Items(), L"Create shortcut", nullptr, nullptr, [](MainWindow& w) {
             app::shell::InvokeVerb(w.m_hwnd, w.m_active->path, w.SelectedNames(), "link");
         });
-        add(more.Items(), L"Delete permanently", nullptr, L"Shift+Del", [](MainWindow& w) { w.DeleteSelection(true); });
+        add(more.Items(), L"Delete permanently", nullptr, KeysText(L"file.deletePermanently").c_str(), [](MainWindow& w) { w.DeleteSelection(true); });
         if (single_file)
         {
             const auto ext = core::extension_of(picked.front().name);
@@ -2473,8 +2491,8 @@ namespace winrt::Dora::implementation
         };
         auto items = menu.Items();
         const auto folder = m_active->path;
-        add(items, L"New folder", L"\uE8F4", L"Ctrl+Shift+N", [](MainWindow& w) { w.CreateNewItem(true); });
-        if (app::shell::CanPaste()) add(items, L"Paste", L"\uE77F", L"Ctrl+V", [](MainWindow& w) { w.PasteHere(); });
+        add(items, L"New folder", L"\uE8F4", KeysText(L"file.newFolder").c_str(), [](MainWindow& w) { w.CreateNewItem(true); });
+        if (app::shell::CanPaste()) add(items, L"Paste", L"\uE77F", KeysText(L"file.paste").c_str(), [](MainWindow& w) { w.PasteHere(); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Open in Terminal", L"\uE756", nullptr, [folder](MainWindow&) { app::shell::OpenTerminal(folder); });
         add(items, L"Copy path", L"\uE71B", nullptr, [folder](MainWindow&) {
@@ -2683,13 +2701,14 @@ namespace winrt::Dora::implementation
 
     ScrollViewer MainWindow::ListScroller()
     {
-        if (m_scroller) return m_scroller;
+        auto& pane = P();
+        if (pane.scroller) return pane.scroller;
         std::vector<DependencyObject> stack{ List() };
         while (!stack.empty())
         {
             auto node = stack.back();
             stack.pop_back();
-            if (auto scroller = node.try_as<ScrollViewer>()) return m_scroller = scroller;
+            if (auto scroller = node.try_as<ScrollViewer>()) return pane.scroller = scroller;
             const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
             for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
         }
@@ -2698,7 +2717,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnListPointerPressed(IInspectable const& sender, PointerRoutedEventArgs const& args)
     {
-        if (IsOtherList(sender)) SwitchPane(1 - m_pane); // a click in the other pane makes it the active one
+        EnsureActivePane(sender); // a click in another split makes it the active one
         const auto point = args.GetCurrentPoint(List());
         if (!point.Properties().IsLeftButtonPressed()) return;
         // Not when the press is on a row's checkmark, the scrollbar, or the header.
@@ -3066,8 +3085,10 @@ namespace winrt::Dora::implementation
         return plan;
     }
 
-    void MainWindow::OnListDragEnter(IInspectable const&, DragEventArgs const& args)
+    void MainWindow::OnListDragEnter(IInspectable const& sender, DragEventArgs const& args)
     {
+        if (m_draggedTab) return; // a tab, not files: the split's card handles it
+        EnsureActivePane(sender); // files dragged into another split: it acts like the active one
         DragHoverBegin();
         FetchDragSources(args.DataView());
     }
@@ -3079,12 +3100,8 @@ namespace winrt::Dora::implementation
             args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
             return;
         }
-        if (IsOtherList(sender))
-        {
-            OtherPaneDragOver(args);
-            return;
-        }
-        OtherDropOutline().Visibility(Visibility::Collapsed);
+        if (m_draggedTab) return; // a tab: the split's card handles it
+        EnsureActivePane(sender);
         using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
         if (!args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
         {
@@ -3115,16 +3132,8 @@ namespace winrt::Dora::implementation
         DragHoverEnd();
         HideDropHighlight();
         if (m_ownDrag && m_dragCancelled) return; // Esc was pressed
-        if (IsOtherList(sender))
-        {
-            // Into the folder the other pane shows.
-            if (auto tab = m_paneTabs[1 - m_pane])
-            {
-                const auto plan = PlanDropTo(tab->path, args.Modifiers());
-                if (plan.valid) DropAsync(args, plan);
-            }
-            return;
-        }
+        if (m_draggedTab) return;
+        EnsureActivePane(sender);
         const auto plan = PlanDrop(args.GetPosition(List()), args.Modifiers());
         if (plan.valid) DropAsync(args, plan);
     }
@@ -3492,7 +3501,6 @@ namespace winrt::Dora::implementation
     void MainWindow::HideDropHighlight()
     {
         DropHighlight().Visibility(Visibility::Collapsed);
-        OtherDropOutline().Visibility(Visibility::Collapsed);
     }
 
     bool MainWindow::TypingInBox()
@@ -3506,6 +3514,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::FocusList()
     {
+        if (m_scoped) return; // a split that is not active never takes the keyboard
         // An empty ListView cannot hold focus; the sink keeps keys (Backspace, Left) working.
         if (m_source && m_source->Size() == 0) FocusSink().Focus(FocusState::Programmatic);
         else List().Focus(FocusState::Programmatic);
@@ -3561,14 +3570,35 @@ namespace winrt::Dora::implementation
     }
 
     // The search area shows a 1 px accent edge while its box has the keys (design system: TextField).
-    void MainWindow::OnFilterGotFocus(IInspectable const&, RoutedEventArgs const&)
+    void MainWindow::OnFilterGotFocus(IInspectable const& sender, RoutedEventArgs const&)
     {
-        SearchArea().BorderBrush(Application::Current().Resources().Lookup(box_value(L"DoraAccentBrush")).as<Media::Brush>());
+        if (auto* pane = PaneOfElement(sender))
+        {
+            pane->SearchArea.BorderBrush(app_resource<Media::Brush>(L"DoraAccentBrush"));
+            UpdateSearchWidth(*pane);
+        }
     }
 
-    void MainWindow::OnFilterLostFocus(IInspectable const&, RoutedEventArgs const&)
+    void MainWindow::OnFilterLostFocus(IInspectable const& sender, RoutedEventArgs const&)
     {
-        SearchArea().BorderBrush(Application::Current().Resources().Lookup(box_value(L"DoraClearBrush")).as<Media::Brush>());
+        if (auto* pane = PaneOfElement(sender))
+        {
+            pane->SearchArea.BorderBrush(app_resource<Media::Brush>(L"DoraClearBrush"));
+            UpdateSearchWidth(*pane);
+        }
+    }
+
+    // Narrow splits show only the search icon until it is used (design: Dora Split View, three splits).
+    void MainWindow::UpdateSearchWidth(Pane& pane)
+    {
+        const double width = pane.Card.ActualWidth();
+        const bool compact = width > 0 && width < 700;
+        const bool in_use = pane.FilterBox.FocusState() != FocusState::Unfocused || !pane.FilterBox.Text().empty();
+        const bool icon_only = compact && !in_use;
+        pane.SearchArea.Width(icon_only ? 36 : compact ? 200 : 300);
+        pane.SearchArea.Padding(icon_only ? ThicknessHelper::FromLengths(10, 0, 0, 0) : ThicknessHelper::FromLengths(11, 0, 3, 0));
+        pane.SubfoldersToggle.Visibility(compact ? Visibility::Collapsed : Visibility::Visible);
+        ToolTipService::SetToolTip(pane.SearchArea, icon_only ? box_value(L"Search (Ctrl+F)") : nullptr);
     }
 
     void MainWindow::OnFilterKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
@@ -3685,17 +3715,24 @@ namespace winrt::Dora::implementation
         m_showSystem = system;
         m_showExtensions = extensions;
         SaveSettings();
-        m_source->SetShowExtensions(m_showExtensions);
+        for (auto& [id, pane] : m_panes) pane->source->SetShowExtensions(m_showExtensions);
         if (relist)
         {
             // Hidden/system files change what is listed: reload open tabs (others reload when shown).
             for (auto const& tab : m_tabs)
             {
-                if (tab == m_active) StartLoad(tab);
+                if (PaneShowing(*tab)) StartLoad(tab);
                 else tab->generation = 0;
             }
         }
-        else ApplyFilter(); // only the names' look changed
+        else
+        {
+            ApplyFilter(); // only the names' look changed
+            for (auto& [id, pane] : m_panes)
+            {
+                if (id != m_pane) RefreshPane(*pane);
+            }
+        }
     }
 
     void MainWindow::LoadSettings()
@@ -3727,7 +3764,7 @@ namespace winrt::Dora::implementation
         ShowHiddenItem().IsChecked(m_showHidden);
         ShowSystemItem().IsChecked(m_showSystem);
         ShowExtensionsItem().IsChecked(m_showExtensions);
-        m_source->SetShowExtensions(m_showExtensions);
+        for (auto& [id, pane] : m_panes) pane->source->SetShowExtensions(m_showExtensions); // (splits made later set it themselves)
     }
 
     void MainWindow::SaveSettings()
@@ -3910,7 +3947,7 @@ namespace winrt::Dora::implementation
         for (auto const& tab : m_tabs)
         {
             if (!same_path(tab->path, path)) continue;
-            if (tab == m_active) StartLoad(tab, true);
+            if (PaneShowing(*tab)) StartLoad(tab, true);
             else tab->generation = 0; // reloads when shown
         }
     }
@@ -3966,7 +4003,7 @@ namespace winrt::Dora::implementation
         if (picked.size() == 1 && !first_target.empty())
             add(L"Open in new tab", L"\uE8A7", nullptr, [first_target](MainWindow& w) { w.AddTab(first_target, w.m_active->sort, true); });
         menu.Items().Append(MenuFlyoutSeparator{});
-        if (!first_target.empty()) add(L"Copy path", L"\uE71B", L"Ctrl+Shift+C", [](MainWindow& w) { w.CopyPaths(false); });
+        if (!first_target.empty()) add(L"Copy path", L"\uE71B", KeysText(L"file.copyPath").c_str(), [](MainWindow& w) { w.CopyPaths(false); });
         add(L"Properties", L"\uE946", nullptr, [](MainWindow& w) { w.ShowProperties(); });
         return menu;
     }
@@ -4069,6 +4106,7 @@ namespace winrt::Dora::implementation
             { L"DoraAccentPressedBrush", 0xFF8A78F5, 0xFF4F3CC4 },
             { L"DoraOnAccentBrush", 0xFF141416, 0xFFFFFFFF },
             { L"DoraSmokeBrush", 0x73000000, 0x33141416 },
+            { L"DoraSplitOutlineBrush", 0x739D8CFF, 0x806A55E6 }, // the active split's card edge
         };
 
         Windows::UI::Color argb(std::uint32_t v)
@@ -4115,6 +4153,7 @@ namespace winrt::Dora::implementation
         title_bar.ButtonPressedBackgroundColor(color_of(L"DoraPressedStrongBrush"));
         title_bar.ButtonPressedForegroundColor(color_of(L"DoraTextBrush"));
         app::SetMenuTheme(dark);
+        UpdatePaneLooks();
     }
 
     std::wstring MainWindow::StartLocation() const
@@ -4201,11 +4240,194 @@ namespace winrt::Dora::implementation
 
         ScrollViewer scroll;
         scroll.Content(panel);
-        dialog.Content(scroll);
+        scroll.Height(500);
+
+        // Shortcuts page (design: Dora Split View canvas, "Settings > Shortcuts"): every command by
+        // group; click its key to record a new one. Edits go to a copy, kept only on Save.
+        auto keymap = std::make_shared<core::Keymap>(m_keymap);
+        auto recording = std::make_shared<std::wstring>(); // command whose key is being recorded
+        StackPanel keys_panel;
+        keys_panel.Spacing(2);
+        keys_panel.MinWidth(440);
+        std::vector<std::pair<std::wstring, Button>> chips;
+        auto chip_text = [this, keymap](std::wstring const& id) {
+            auto const& chords = keymap->chords(id);
+            if (chords.empty()) return std::wstring{ L"Not set" };
+            std::wstring text;
+            for (std::size_t i = 0; i < chords.size(); ++i) text += (i ? L"  or  " : L"") + ChordText(chords[i]);
+            return text;
+        };
+        auto refresh_chips = std::make_shared<std::function<void()>>();
+        TextBlock note;
+        note.FontSize(12);
+        note.Foreground(dora_brush(L"DoraFaintBrush"));
+        note.TextWrapping(TextWrapping::Wrap);
+        note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
+        note.Margin(ThicknessHelper::FromLengths(0, 0, 0, 4));
+        keys_panel.Children().Append(note);
+        std::wstring group;
+        for (auto const& command : m_commands)
+        {
+            if (command.group != group)
+            {
+                group = command.group;
+                keys_panel.Children().Append(heading(group.c_str()));
+            }
+            Grid row;
+            row.MinHeight(34);
+            row.Padding(ThicknessHelper::FromLengths(10, 0, 4, 0));
+            row.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
+            ColumnDefinition label_column;
+            label_column.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            ColumnDefinition chip_column;
+            chip_column.Width(GridLengthHelper::Auto());
+            row.ColumnDefinitions().Append(label_column);
+            row.ColumnDefinitions().Append(chip_column);
+            TextBlock label;
+            label.Text(command.label);
+            label.VerticalAlignment(VerticalAlignment::Center);
+            label.TextTrimming(TextTrimming::CharacterEllipsis);
+            row.Children().Append(label);
+
+            Button chip;
+            Grid::SetColumn(chip, 1);
+            chip.Height(28);
+            chip.MinWidth(70);
+            chip.Padding(ThicknessHelper::FromLengths(10, 0, 10, 1));
+            chip.FontSize(12);
+            chip.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+            chip.BorderThickness(ThicknessHelper::FromUniformLength(1));
+            chip.VerticalAlignment(VerticalAlignment::Center);
+            chip.FocusVisualPrimaryThickness(ThicknessHelper::FromUniformLength(1));
+            chip.FocusVisualSecondaryThickness(ThicknessHelper::FromUniformLength(0));
+            const std::wstring id = command.id;
+            chip.Click([recording, id, refresh_chips](IInspectable const& sender, auto&&) {
+                *recording = id;
+                (*refresh_chips)();
+                sender.as<Control>().Focus(FocusState::Programmatic);
+            });
+            // Keys go to the chip being recorded; Preview, so Enter/Space/Esc never reach the
+            // button or the dialog while recording.
+            chip.PreviewKeyDown([this, recording, id, keymap, refresh_chips, note](IInspectable const&, KeyRoutedEventArgs const& args) {
+                if (*recording != id) return;
+                const auto vk = static_cast<std::uint32_t>(args.Key());
+                args.Handled(true);
+                switch (vk)
+                {
+                case VK_CONTROL: case VK_SHIFT: case VK_MENU: case VK_LWIN: case VK_RWIN:
+                    return; // wait for the actual key
+                default: break;
+                }
+                std::uint32_t modifiers = 0;
+                if (::GetKeyState(VK_CONTROL) < 0) modifiers |= core::KeyChord::Ctrl;
+                if (::GetKeyState(VK_SHIFT) < 0) modifiers |= core::KeyChord::Shift;
+                if (::GetKeyState(VK_MENU) < 0) modifiers |= core::KeyChord::Alt;
+                recording->clear();
+                if (vk == VK_ESCAPE && modifiers == 0)
+                {
+                    note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
+                }
+                else if ((vk == VK_BACK || vk == VK_DELETE) && modifiers == 0)
+                {
+                    keymap->assign(id, std::nullopt);
+                    note.Text(L"Shortcut removed.");
+                }
+                else
+                {
+                    const core::KeyChord chord{ vk, modifiers };
+                    if (auto previous = keymap->assign(id, chord))
+                    {
+                        auto const* other = FindCommand(*previous);
+                        note.Text(ChordText(chord) + L" was used by “" + (other ? other->label : *previous) + L"”, which now has no shortcut.");
+                    }
+                    else note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
+                }
+                (*refresh_chips)();
+            });
+            chip.LostFocus([recording, id, refresh_chips](auto&&, auto&&) {
+                if (*recording == id)
+                {
+                    recording->clear();
+                    (*refresh_chips)();
+                }
+            });
+            row.Children().Append(chip);
+            keys_panel.Children().Append(row);
+            chips.emplace_back(id, chip);
+        }
+        *refresh_chips = [this, chips, recording, keymap, chip_text]() {
+            for (auto const& [id, chip] : chips)
+            {
+                const bool rec = *recording == id;
+                const bool none = keymap->chords(id).empty();
+                chip.Content(box_value(rec ? std::wstring{ L"Press keys…" } : chip_text(id)));
+                chip.Foreground(dora_brush(rec ? L"DoraAccentBrush" : none ? L"DoraFaintBrush" : L"DoraTextBrush"));
+                chip.Background(dora_brush(rec ? L"DoraAccentFillBrush" : none ? L"DoraClearBrush" : L"DoraRaisedBrush"));
+                chip.BorderBrush(dora_brush(rec ? L"DoraAccentBrush" : none ? L"DoraOutlineBrush" : L"DoraClearBrush"));
+            }
+        };
+        (*refresh_chips)();
+        Button reset;
+        reset.Style(app_resource<Style>(L"DoraQuietButton"));
+        reset.Content(box_value(L"Reset all shortcuts"));
+        reset.Margin(ThicknessHelper::FromLengths(0, 12, 0, 0));
+        reset.Click([keymap, refresh_chips, note](auto&&, auto&&) {
+            keymap->reset();
+            note.Text(L"All shortcuts are back to the defaults.");
+            (*refresh_chips)();
+        });
+        keys_panel.Children().Append(reset);
+        ScrollViewer keys_scroll;
+        keys_scroll.Content(keys_panel);
+        keys_scroll.Height(500);
+        keys_scroll.Visibility(Visibility::Collapsed);
+
+        // General | Shortcuts (quiet pills, like the tabs).
+        StackPanel pages;
+        pages.Orientation(Orientation::Horizontal);
+        pages.Spacing(4);
+        pages.Margin(ThicknessHelper::FromLengths(0, 0, 0, 8));
+        auto make_page_button = [](wchar_t const* text) {
+            Button b;
+            b.Style(app_resource<Style>(L"DoraQuietButton"));
+            b.Content(box_value(text));
+            return b;
+        };
+        auto general_button = make_page_button(L"General");
+        auto keys_button = make_page_button(L"Shortcuts");
+        auto show_page = [general_button, keys_button, scroll, keys_scroll](bool keys) {
+            scroll.Visibility(keys ? Visibility::Collapsed : Visibility::Visible);
+            keys_scroll.Visibility(keys ? Visibility::Visible : Visibility::Collapsed);
+            general_button.Background(dora_brush(keys ? L"DoraClearBrush" : L"DoraPressedBrush"));
+            general_button.Foreground(dora_brush(keys ? L"DoraMutedBrush" : L"DoraTextBrush"));
+            keys_button.Background(dora_brush(keys ? L"DoraPressedBrush" : L"DoraClearBrush"));
+            keys_button.Foreground(dora_brush(keys ? L"DoraTextBrush" : L"DoraMutedBrush"));
+        };
+        general_button.Click([show_page](auto&&, auto&&) { show_page(false); });
+        keys_button.Click([show_page](auto&&, auto&&) { show_page(true); });
+        pages.Children().Append(general_button);
+        pages.Children().Append(keys_button);
+        show_page(false);
+
+        StackPanel content;
+        content.Children().Append(pages);
+        content.Children().Append(scroll);
+        content.Children().Append(keys_scroll);
+        dialog.Content(content);
 
         const auto result = co_await dialog.ShowAsync();
         auto self = weak.get();
         if (!self || result != ContentDialogResult::Primary) co_return;
+        self->m_keymap = *keymap;
+        try
+        {
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(
+                L"shortcuts", box_value(hstring{ self->m_keymap.serialize_changes() }));
+        }
+        catch (...)
+        {
+        }
+        self->ApplyKeyTexts();
         self->m_startMode = std::max(0, start.SelectedIndex());
         self->m_startFolder = trim_trailing_slash(std::wstring{ folder.Text() });
         self->m_theme = std::max(0, theme.SelectedIndex());
@@ -4238,7 +4460,7 @@ namespace winrt::Dora::implementation
     void MainWindow::ApplyColumns()
     {
         ++m_columnsVersion;
-        const auto shown = m_dual ? 0 : m_columns; // two panes are narrow: Name, Modified, Size
+        std::int32_t shown = m_columns;
         auto apply = [&](Grid const& grid, bool header) {
             if (!grid || grid.ColumnDefinitions().Size() < 7) return;
             for (auto const& col : optional_columns)
@@ -4257,11 +4479,13 @@ namespace winrt::Dora::implementation
             }
             if (!header) grid.Tag(box_value(m_columnsVersion));
         };
-        apply(ColumnHeader(), true);
-        // Rows on screen now; others get it as they are (re)used (OnContainerContentChanging).
-        for (auto const& list : { FileList(), FileList2() })
+        // Narrow splits show Name, Modified and Size only.
+        for (auto& [id, pane] : m_panes)
         {
-            if (auto panel = list.ItemsPanelRoot())
+            shown = pane->narrow ? 0 : m_columns;
+            apply(pane->ColumnHeader, true);
+            // Rows on screen now; others get it as they are (re)used (OnContainerContentChanging).
+            if (auto panel = pane->FileList.ItemsPanelRoot())
             {
                 for (auto const& child : panel.Children())
                 {
@@ -4271,15 +4495,17 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::OnContainerContentChanging(ListViewBase const&, ContainerContentChangingEventArgs const& args)
+    void MainWindow::OnContainerContentChanging(ListViewBase const& sender, ContainerContentChangingEventArgs const& args)
     {
         if (args.InRecycleQueue() || m_viewMode != 0) return; // columns exist in the details view only
+        auto* pane = PaneOfElement(sender);
+        const std::int32_t shown = pane && pane->narrow ? 0 : m_columns;
         auto grid = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
         if (!grid || grid.ColumnDefinitions().Size() < 7) return;
         if (auto tag = grid.Tag(); tag && unbox_value<std::uint32_t>(tag) == m_columnsVersion) return; // already current
         for (auto const& col : optional_columns)
         {
-            const bool on = ((m_dual ? 0 : m_columns) & col.bit) != 0;
+            const bool on = (shown & col.bit) != 0;
             grid.ColumnDefinitions().GetAt(col.grid_column).Width(GridLengthHelper::FromPixels(on ? col.width + 16 : 0));
         }
         for (auto const& child : grid.Children())
@@ -4289,7 +4515,7 @@ namespace winrt::Dora::implementation
             for (auto const& col : optional_columns)
             {
                 if (col.grid_column == column && Grid::GetColumnSpan(element) == 1)
-                    child.Visibility(((m_dual ? 0 : m_columns) & col.bit) ? Visibility::Visible : Visibility::Collapsed);
+                    child.Visibility((shown & col.bit) ? Visibility::Visible : Visibility::Collapsed);
             }
         }
         grid.Tag(box_value(m_columnsVersion));
@@ -4356,15 +4582,16 @@ namespace winrt::Dora::implementation
     void MainWindow::ApplyView()
     {
         auto resources = Root().Resources();
-        for (std::int32_t p = 0; p < 2; ++p)
+        for (auto& [id, pane] : m_panes)
         {
-            auto list = p == 0 ? FileList() : FileList2();
+            auto list = pane->FileList;
+            auto& source = pane->source;
             if (m_viewMode == 0)
             {
                 list.ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
                 list.ItemContainerStyle(m_detailsStyle);
                 list.ItemTemplate(m_detailsTemplate);
-                m_sources[p]->SetThumbnailSize(0);
+                source->SetThumbnailSize(0);
             }
             else
             {
@@ -4373,18 +4600,21 @@ namespace winrt::Dora::implementation
                 list.ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
                 list.ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
                 const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
-                m_sources[p]->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
+                source->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
             }
+            pane->ColumnHeader.Visibility(m_viewMode == 0 ? Visibility::Visible : Visibility::Collapsed); // icons: ... > Sort by
+            pane->scroller = nullptr; // the list's scroll viewer is found again for the new panel
         }
-        ColumnHeader().Visibility(m_viewMode == 0 ? Visibility::Visible : Visibility::Collapsed); // icons: ... > Sort by
-        m_scroller = nullptr; // the list's scroll viewer is found again for the new panel
         ViewDetailsItem().IsChecked(m_viewMode == 0);
         ViewSmallItem().IsChecked(m_viewMode == 1);
         ViewMediumItem().IsChecked(m_viewMode == 2);
         ViewLargeItem().IsChecked(m_viewMode == 3);
         if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
-        RefreshOtherPane();
         UpdateCounts();
+        for (auto& [id, pane] : m_panes)
+        {
+            if (id != m_pane) RefreshPane(*pane);
+        }
     }
 
     void MainWindow::SetViewMode(std::int32_t mode)
@@ -4408,209 +4638,981 @@ namespace winrt::Dora::implementation
         SetSort(static_cast<core::SortKey>(key));
     }
 
-    // ---- two panes -----------------------------------------------------------------------------
+    // ---- splits ---------------------------------------------------------------------------------
     //
-    // Each pane is a list control with its own items source, showing one tab. The active pane is
-    // the one everything acts on (List(), m_source, m_active); the header, search box and footer
-    // belong to it. Clicking into the other pane or F6 makes that one active.
+    // The content area holds up to four splits (panes) laid out by m_layout, each with its own
+    // tabs, header, list and footer, made from PaneTemplate. The active split (m_pane) is what the
+    // sidebar, keys and menus act on: List(), FileList(), PathBox()... return its parts. A click
+    // into a split, F6, or files dragged onto it make it active; its card gets a soft outline.
+    // Design: the "Dora Split View" canvas in Claude Design.
 
     ListView MainWindow::List()
     {
-        return m_pane == 0 ? FileList() : FileList2();
+        return P().FileList;
     }
 
-    void MainWindow::ArrangePanes()
+    Pane* MainWindow::PaneById(std::uint32_t id)
     {
-        const std::int32_t a = m_pane, o = 1 - m_pane;
-        auto columns = Card().ColumnDefinitions();
-        columns.GetAt(a).Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
-        columns.GetAt(o).Width(m_dual ? GridLengthHelper::FromValueAndType(1, GridUnitType::Star) : GridLengthHelper::FromPixels(0));
-        (a == 0 ? FileList() : FileList2()).Visibility(Visibility::Visible);
-        (o == 0 ? FileList() : FileList2()).Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
+        auto it = m_panes.find(id);
+        return it == m_panes.end() ? nullptr : it->second.get();
+    }
 
-        // Overlays and column labels follow the active pane.
-        for (FrameworkElement element : { MarqueeLayer().as<FrameworkElement>(), FocusSink().as<FrameworkElement>(),
-                                          LoadingPanel().as<FrameworkElement>(), ListMessage().as<FrameworkElement>(),
-                                          ColumnHeader().as<FrameworkElement>() })
+    Pane* MainWindow::PaneOfElement(IInspectable const& element)
+    {
+        for (auto node = element.try_as<DependencyObject>(); node; node = Media::VisualTreeHelper::GetParent(node))
         {
-            Grid::SetColumn(element, a);
+            for (auto& [id, pane] : m_panes)
+            {
+                if (pane->root == node) return pane.get();
+            }
         }
-        for (FrameworkElement element : { OtherPaneLabel().as<FrameworkElement>(), OtherMessage().as<FrameworkElement>(),
-                                          OtherDropOutline().as<FrameworkElement>() })
+        return nullptr;
+    }
+
+    Pane* MainWindow::PaneShowing(TabState const& tab)
+    {
+        auto* pane = PaneById(tab.pane);
+        return pane && pane->tab.get() == &tab ? pane : nullptr;
+    }
+
+    Pane& MainWindow::CreatePane(std::uint32_t id)
+    {
+        auto owned = std::make_unique<Pane>();
+        Pane& pane = *owned;
+        pane.id = id;
+        pane.root = Root().Resources().Lookup(box_value(L"PaneTemplate")).as<DataTemplate>().LoadContent().as<Grid>();
+#define DORA_PANE_FIND(type, name) pane.name = pane.root.FindName(L"" #name).as<type>();
+        DORA_PANE_PARTS(DORA_PANE_FIND)
+#undef DORA_PANE_FIND
+
+        // Colours that differ between the active split and the others (UpdatePaneLooks). Set
+        // before the controls apply their templates, so the templates pick these brushes up.
+        pane.tabBack = Media::SolidColorBrush{};
+        pane.tabFore = Media::SolidColorBrush{};
+        pane.selection = Media::SolidColorBrush{};
+        pane.selectionHover = Media::SolidColorBrush{};
+        pane.check = Media::SolidColorBrush{};
+        pane.heading = Media::SolidColorBrush{};
+        auto tab_resources = pane.Tabs.Resources();
+        tab_resources.Insert(box_value(L"TabViewItemHeaderBackgroundSelected"), pane.tabBack);
+        tab_resources.Insert(box_value(L"TabViewItemHeaderForegroundSelected"), pane.tabFore);
+        auto list_resources = pane.FileList.Resources();
+        list_resources.Insert(box_value(L"ListViewItemBackgroundSelected"), pane.selection);
+        list_resources.Insert(box_value(L"ListViewItemBackgroundSelectedPointerOver"), pane.selectionHover);
+        list_resources.Insert(box_value(L"ListViewItemBackgroundSelectedPressed"), pane.selectionHover);
+        list_resources.Insert(box_value(L"DoraPaneCheckBrush"), pane.check);
+
+        pane.source = make_self<app::FileListSource>(m_hiDpiIcons);
+        pane.source->SetShowExtensions(m_showExtensions);
+        pane.FileList.ItemsSource(pane.source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
+
+        // Tabs. Handlers look the split up by id: a closed split's elements may still raise events.
+        pane.Tabs.AddTabButtonClick([this, id](auto&&, auto&&) {
+            SwitchPane(id, false);
+            AddTab(known_folder(FOLDERID_Profile), {}, true);
+        });
+        pane.Tabs.TabCloseRequested({ this, &MainWindow::OnTabCloseRequested });
+        pane.Tabs.SelectionChanged([this, id](IInspectable const&, SelectionChangedEventArgs const&) {
+            auto* p = PaneById(id);
+            if (!p) return;
+            auto tab = TabFor(p->Tabs.SelectedItem());
+            if (!tab || tab->pane != id) return;
+            if (id == m_pane) ActivateTab(tab);
+            else ShowTabInPane(*p, tab);
+        });
+        pane.Tabs.TabItemsChanged({ this, &MainWindow::OnTabItemsChanged });
+        pane.Tabs.Loaded([](IInspectable const& sender, auto&&) {
+            // New tabs should appear at once with their name: TabView's list fades new items in by
+            // default, which made the name show up after the folder content.
+            std::vector<DependencyObject> stack{ sender.as<DependencyObject>() };
+            while (!stack.empty())
+            {
+                auto node = stack.back();
+                stack.pop_back();
+                if (auto list = node.try_as<ListView>())
+                {
+                    list.ItemContainerTransitions(Media::Animation::TransitionCollection{});
+                    return;
+                }
+                const auto count = Media::VisualTreeHelper::GetChildrenCount(node);
+                for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(node, i));
+            }
+        });
+        // Dragging a tab: to another split's tab strip, or onto a split's card to make a new split.
+        pane.Tabs.TabDragStarting([this](TabView const&, TabViewTabDragStartingEventArgs const& args) {
+            m_draggedTab = TabFor(args.Tab());
+            if (m_draggedTab) Log(L"tabdrag\tstart\t%s\n", m_draggedTab->path.c_str());
+            args.Data().SetText(L"dora-tab");
+            args.Data().RequestedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move);
+        });
+        pane.Tabs.TabDragCompleted([this](auto&&, auto&&) {
+            m_draggedTab = nullptr;
+            for (auto& [pid, p] : m_panes) p->SplitZone.Visibility(Visibility::Collapsed);
+        });
+        pane.Tabs.TabStripDragOver([this, id](IInspectable const&, DragEventArgs const& args) {
+            if (m_draggedTab && m_draggedTab->pane != id)
+                args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move);
+        });
+        pane.Tabs.TabStripDrop([this, id](IInspectable const&, DragEventArgs const& args) {
+            auto* p = PaneById(id);
+            if (!p || !m_draggedTab || m_draggedTab->pane == id) return;
+            // Where on the strip: before the first tab whose middle is right of the pointer.
+            const double x = args.GetPosition(p->Tabs).X;
+            std::int32_t index = -1;
+            auto items = p->Tabs.TabItems();
+            for (std::uint32_t i = 0; i < items.Size(); ++i)
+            {
+                auto item = items.GetAt(i).as<FrameworkElement>();
+                const double left = item.TransformToVisual(p->Tabs).TransformPoint({ 0, 0 }).X;
+                if (left + item.ActualWidth() / 2 > x)
+                {
+                    index = static_cast<std::int32_t>(i);
+                    break;
+                }
+            }
+            // After the drag has fully finished: TabView still updates its own list while it ends.
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                    [weak = get_weak(), tab = std::exchange(m_draggedTab, nullptr), id, index]() {
+                                        if (auto self = weak.get()) self->MoveTabToPane(tab, id, index);
+                                    });
+        });
+        pane.Tabs.SizeChanged([this](auto&&, auto&&) { UpdateCaptionRegions(); });
+
+        // Header
+        pane.BackButton.Click({ this, &MainWindow::OnBackClick });
+        pane.ForwardButton.Click({ this, &MainWindow::OnForwardClick });
+        pane.PathArea.Tapped({ this, &MainWindow::OnPathAreaTapped });
+        pane.PathArea.PointerEntered({ this, &MainWindow::OnPathAreaPointerEntered });
+        pane.PathArea.PointerExited({ this, &MainWindow::OnPathAreaPointerExited });
+        pane.PathBox.PreviewKeyDown({ this, &MainWindow::OnPathBoxKeyDown });
+        pane.PathBox.LostFocus({ this, &MainWindow::OnPathBoxLostFocus });
+        pane.PathBox.TextChanged({ this, &MainWindow::OnPathTextChanged });
+        pane.PathBox.QuerySubmitted({ this, &MainWindow::OnPathQuerySubmitted });
+        pane.FilterBox.TextChanged({ this, &MainWindow::OnFilterTextChanged });
+        pane.FilterBox.PreviewKeyDown({ this, &MainWindow::OnFilterKeyDown });
+        pane.FilterBox.GotFocus({ this, &MainWindow::OnFilterGotFocus });
+        pane.FilterBox.LostFocus({ this, &MainWindow::OnFilterLostFocus });
+        pane.SubfoldersToggle.Click({ this, &MainWindow::OnSubfoldersToggled });
+        pane.SearchArea.Tapped([this, id](auto&&, auto&&) {
+            if (auto* p = PaneById(id); p && p->FilterBox.FocusState() == FocusState::Unfocused)
+            {
+                SwitchPane(id, false);
+                p->FilterBox.Focus(FocusState::Programmatic);
+            }
+        });
+        auto show_menu = [this](MenuFlyout const& menu, IInspectable const& sender) {
+            EnsureActivePane(sender);
+            Primitives::FlyoutShowOptions options;
+            options.Placement(Primitives::FlyoutPlacementMode::BottomEdgeAlignedRight);
+            menu.ShowAt(sender.as<DependencyObject>(), options);
+        };
+        pane.NewButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(NewMenu(), sender); });
+        pane.MoreButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(ViewMenu(), sender); });
+
+        // Column labels
+        pane.NameHeader.Click({ this, &MainWindow::OnNameHeaderClick });
+        pane.ModifiedHeader.Click({ this, &MainWindow::OnModifiedHeaderClick });
+        pane.CreatedHeader.Click({ this, &MainWindow::OnCreatedHeaderClick });
+        pane.TypeHeader.Click({ this, &MainWindow::OnTypeHeaderClick });
+        pane.ExtensionHeader.Click({ this, &MainWindow::OnTypeHeaderClick });
+        pane.AttributesHeader.Click({ this, &MainWindow::OnAttributesHeaderClick });
+        pane.SizeHeader.Click({ this, &MainWindow::OnSizeHeaderClick });
         {
-            Grid::SetColumn(element, o);
+            MenuFlyout header_menu; // right-click the column labels to choose columns
+            BuildColumnsMenu(header_menu.Items());
+            pane.ColumnHeader.ContextFlyout(header_menu);
         }
-        OtherPaneLabel().Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
-        PaneDivider().Visibility(m_dual ? Visibility::Visible : Visibility::Collapsed);
-        if (!m_dual) OtherMessage().Visibility(Visibility::Collapsed);
-        TwoPanesItem().IsChecked(m_dual);
-        ApplyColumns(); // half-width panes: Name, Modified and Size only
+
+        // The list
+        auto list = pane.FileList;
+        list.DoubleTapped({ this, &MainWindow::OnFileListDoubleTapped });
+        list.SelectionChanged({ this, &MainWindow::OnFileListSelectionChanged });
+        list.ContextRequested({ this, &MainWindow::OnFileListContextRequested });
+        list.DragEnter({ this, &MainWindow::OnListDragEnter });
+        list.DragOver({ this, &MainWindow::OnListDragOver });
+        list.Drop({ this, &MainWindow::OnListDrop });
+        list.ContainerContentChanging({ this, &MainWindow::OnContainerContentChanging });
+        // handledEventsToo: the rows handle pointer input themselves.
+        list.AddHandler(UIElement::PointerPressedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerPressed }), true);
+        list.AddHandler(UIElement::PointerMovedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
+        list.AddHandler(UIElement::PointerReleasedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
+        list.PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
+        // Preview (before the list): the list would otherwise turn Enter into "select only the
+        // focused row" before we open the selection.
+        list.PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
+        list.GotFocus([this](auto&&, auto&&) { UpdateFocusVisual(); });
+        list.DragLeave([this](auto&&, auto&&) {
+            DragHoverEnd();
+            HideDropHighlight();
+        });
+        list.LostFocus([this](auto&&, auto&&) {
+            m_dispatcher.TryEnqueue([weak = get_weak()]() { if (auto self = weak.get()) self->UpdateFocusVisual(); });
+        });
+        pane.RenameBox.KeyDown({ this, &MainWindow::OnRenameKeyDown });
+        pane.RenameBox.LostFocus({ this, &MainWindow::OnRenameLostFocus });
+        pane.FocusSink.KeyDown([this](IInspectable const&, KeyRoutedEventArgs const& args) {
+            // Empty folder: only going up makes sense.
+            const auto key = args.Key();
+            const bool modifiers = ::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0;
+            if (!modifiers && (key == Windows::System::VirtualKey::Back || key == Windows::System::VirtualKey::Left))
+            {
+                GoUp();
+                args.Handled(true);
+            }
+        });
+
+        // Any click in a split makes it the active one (handledEventsToo: buttons and rows handle
+        // their clicks themselves); so does moving into it with the keyboard (Tab).
+        pane.root.AddHandler(UIElement::PointerPressedEvent(),
+                             box_value(PointerEventHandler([this](IInspectable const& sender, PointerRoutedEventArgs const&) { EnsureActivePane(sender); })),
+                             true);
+        pane.root.GotFocus([this](IInspectable const& sender, RoutedEventArgs const& args) {
+            if (auto control = args.OriginalSource().try_as<Control>(); control && control.FocusState() == FocusState::Keyboard)
+                EnsureActivePane(sender);
+        });
+
+        // Dropping a dragged tab on the card: a new split on that side, or into this split.
+        // handledEventsToo: the list marks drag events over it handled.
+        pane.Card.AddHandler(UIElement::DragOverEvent(),
+                             box_value(DragEventHandler([this, id](IInspectable const&, DragEventArgs const& args) {
+                                 if (auto* p = PaneById(id)) OnPaneDragOver(*p, args);
+                             })),
+                             true);
+        pane.Card.AddHandler(UIElement::DropEvent(),
+                             box_value(DragEventHandler([this, id](IInspectable const&, DragEventArgs const& args) {
+                                 if (auto* p = PaneById(id)) OnPaneDrop(*p, args);
+                             })),
+                             true);
+        pane.Card.DragLeave([this, id](auto&&, auto&&) {
+            if (auto* p = PaneById(id)) p->SplitZone.Visibility(Visibility::Collapsed);
+        });
+        pane.Card.SizeChanged([this, id](auto&&, auto&&) {
+            if (auto* p = PaneById(id)) UpdatePaneWidth(*p);
+        });
+
+        if (!m_commands.empty()) ApplyKeyTexts(pane);
+        m_panes[id] = std::move(owned);
+        return pane;
     }
 
-    void MainWindow::RefreshOtherPane()
+    void MainWindow::RebuildLayout()
     {
-        if (!m_dual) return;
-        const std::int32_t o = 1 - m_pane;
-        auto tab = m_paneTabs[o];
-        if (!tab) return;
-        auto& source = m_sources[o];
-        source->SetPlaceItems(tab->place_items);
-        source->SetCloud(tab->cloud);
-        source->SetShowExtensions(m_showExtensions);
-        source->Reset(FilteredEntries(*tab), tab->path);
-        std::wstring message;
-        if (tab->error != 0) message = error_text(tab->error);
-        else if (tab->loaded && tab->entries && tab->entries->empty()) message = L"This folder is empty.";
-        else if (!tab->loaded) message = L"Loading…";
-        OtherMessage().Text(message);
-        OtherMessage().Visibility(message.empty() ? Visibility::Collapsed : Visibility::Visible);
-        OtherPaneLabel().Text(app::places::is_virtual(tab->path) ? app::places::title_of(tab->path) : tab->path);
+        // Take every split out of the old arrangement first: an element has one parent.
+        for (auto& [id, pane] : m_panes)
+        {
+            if (pane->holder)
+            {
+                std::uint32_t index = 0;
+                if (pane->holder.Children().IndexOf(pane->root, index)) pane->holder.Children().RemoveAt(index);
+                pane->holder = nullptr;
+            }
+        }
+        SplitHost().Children().Clear();
+        auto top = BuildLayoutNode(m_layout.root());
+        SplitHost().Children().Append(top);
+        if (m_layout.root().leaf())
+        {
+            if (auto* pane = PaneById(m_layout.root().pane)) pane->holder = SplitHost();
+        }
+        UpdatePaneLooks();
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            if (auto self = weak.get()) self->UpdateCaptionRegions();
+        });
     }
 
-    void MainWindow::SwitchPane(std::int32_t pane)
+    UIElement MainWindow::BuildLayoutNode(core::SplitNode& node)
     {
-        if (!m_dual || pane == m_pane || pane < 0 || pane > 1 || !m_paneTabs[pane]) return;
+        if (node.leaf())
+        {
+            auto* pane = PaneById(node.pane);
+            return pane ? pane->root.as<UIElement>() : Grid{}.as<UIElement>();
+        }
+        Grid grid;
+        const bool horizontal = node.horizontal;
+        auto set_sizes = [grid, horizontal](double ratio) {
+            auto first = GridLengthHelper::FromValueAndType(ratio, GridUnitType::Star);
+            auto second = GridLengthHelper::FromValueAndType(1.0 - ratio, GridUnitType::Star);
+            if (horizontal)
+            {
+                grid.ColumnDefinitions().GetAt(0).Width(first);
+                grid.ColumnDefinitions().GetAt(2).Width(second);
+            }
+            else
+            {
+                grid.RowDefinitions().GetAt(0).Height(first);
+                grid.RowDefinitions().GetAt(2).Height(second);
+            }
+        };
+        for (int i = 0; i < 3; ++i)
+        {
+            if (horizontal)
+            {
+                ColumnDefinition column;
+                column.Width(i == 1 ? GridLengthHelper::FromPixels(8) : GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+                grid.ColumnDefinitions().Append(column);
+            }
+            else
+            {
+                RowDefinition row;
+                row.Height(i == 1 ? GridLengthHelper::FromPixels(8) : GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+                grid.RowDefinitions().Append(row);
+            }
+        }
+        set_sizes(node.ratio);
+
+        core::SplitNode* children[]{ node.first.get(), node.second.get() };
+        for (int i = 0; i < 2; ++i)
+        {
+            auto element = BuildLayoutNode(*children[i]).as<FrameworkElement>();
+            if (horizontal) Grid::SetColumn(element, i * 2);
+            else Grid::SetRow(element, i * 2);
+            grid.Children().Append(element);
+            if (children[i]->leaf())
+            {
+                if (auto* pane = PaneById(children[i]->pane)) pane->holder = grid;
+            }
+        }
+
+        // The gap between them: drag it to resize. A thin line shows while the pointer is on it.
+        Border splitter;
+        splitter.Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
+        if (horizontal) Grid::SetColumn(splitter, 1);
+        else Grid::SetRow(splitter, 1);
+        Border line;
+        line.Background(app_resource<Media::Brush>(L"DoraDividerBrush"));
+        line.Opacity(0);
+        line.CornerRadius(CornerRadiusHelper::FromUniformRadius(1));
+        if (horizontal)
+        {
+            line.Width(2);
+            line.Margin(ThicknessHelper::FromLengths(0, 48, 0, 8));
+        }
+        else
+        {
+            line.Height(2);
+            line.Margin(ThicknessHelper::FromLengths(8, 0, 8, 0));
+        }
+        splitter.Child(line);
+        try
+        {
+            using Microsoft::UI::Input::InputSystemCursor;
+            using Microsoft::UI::Input::InputSystemCursorShape;
+            splitter.as<IUIElementProtected>().ProtectedCursor(
+                InputSystemCursor::Create(horizontal ? InputSystemCursorShape::SizeWestEast : InputSystemCursorShape::SizeNorthSouth));
+        }
+        catch (...)
+        {
+        }
+        auto dragging = std::make_shared<bool>(false);
+        core::SplitNode* target = &node;
+        splitter.PointerEntered([line](auto&&, auto&&) { line.Opacity(0.8); });
+        splitter.PointerExited([line, dragging](auto&&, auto&&) { if (!*dragging) line.Opacity(0); });
+        splitter.PointerPressed([dragging](IInspectable const& sender, PointerRoutedEventArgs const& args) {
+            if (sender.as<UIElement>().CapturePointer(args.Pointer())) *dragging = true;
+            args.Handled(true);
+        });
+        splitter.PointerMoved([grid, horizontal, dragging, target, set_sizes](IInspectable const&, PointerRoutedEventArgs const& args) {
+            if (!*dragging) return;
+            const auto point = args.GetCurrentPoint(grid).Position();
+            const double total = (horizontal ? grid.ActualWidth() : grid.ActualHeight()) - 8;
+            if (total <= 0) return;
+            const double ratio = std::clamp(((horizontal ? point.X : point.Y) - 4) / total, 0.15, 0.85);
+            target->ratio = ratio;
+            set_sizes(ratio);
+        });
+        auto end_drag = [this, dragging, line](IInspectable const& sender, PointerRoutedEventArgs const& args) {
+            if (!*dragging) return;
+            *dragging = false;
+            sender.as<UIElement>().ReleasePointerCapture(args.Pointer());
+            line.Opacity(0);
+            SaveSession();
+            UpdateCaptionRegions();
+        };
+        splitter.PointerReleased(end_drag);
+        splitter.PointerCaptureLost([dragging, line](auto&&, auto&&) {
+            *dragging = false;
+            line.Opacity(0);
+        });
+        grid.Children().Append(splitter);
+        return grid;
+    }
+
+    void MainWindow::SwitchPane(std::uint32_t id, bool focus)
+    {
+        if (id == m_pane || !PaneById(id)) return;
         EndMarquee();
         HidePathBox();
         if (m_renameIndex >= 0) EndRename(true);
         if (m_active) m_active->first_visible = FirstVisibleIndex();
-        m_pane = pane;
-        m_source = m_sources[pane];
-        m_active = m_paneTabs[pane];
-        m_scroller = nullptr;
-        if (m_active->item) Tabs().SelectedItem(m_active->item); // the strip follows (ActivateTab sees it is current)
-        ArrangePanes();
-        RefreshOtherPane(); // the pane we left: its label and message
-        // The header, search box and footer now describe this pane. Its rows are already on screen.
-        auto& tab = *m_active;
-        FilterBox().Text(tab.search.empty() ? tab.filter : tab.search);
-        SubfoldersToggle().IsChecked(!tab.search.empty());
-        UpdateHeader();
-        UpdateSortArrows();
-        UpdateCounts();
-        TimingText().Text(tab.timing);
-        if (tab.error != 0) ShowMessage(error_text(tab.error));
-        else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
-        SetBusy(tab, tab.busy);
-        FocusList();
+        m_pane = id;
+        auto& pane = P();
+        m_active = pane.tab;
+        m_source = pane.source;
+        UpdatePaneLooks();
+        if (m_active)
+        {
+            UpdateHeader(); // the window title follows the active split
+            ViewDetailsItem().IsChecked(m_viewMode == 0);
+        }
+        if (focus) FocusList();
         SaveSession();
     }
 
-    void MainWindow::EnableTwoPanes()
+    void MainWindow::EnsureActivePane(IInspectable const& sender)
     {
-        if (m_dual || !m_active) return;
-        // The other pane shows the next tab, or a copy of this one if it is the only tab.
-        TabPtr other;
-        for (auto const& tab : m_tabs)
+        if (m_scoped) return;
+        if (auto* pane = PaneOfElement(sender); pane && pane->id != m_pane) SwitchPane(pane->id, false);
+    }
+
+    void MainWindow::ShowTabInPane(Pane& pane, TabPtr const& tab)
+    {
+        if (!tab) return;
+        if (pane.id == m_pane)
         {
-            if (tab != m_active)
+            ActivateTab(tab);
+            return;
+        }
+        if (pane.tab == tab) return;
+        if (tab->item && pane.Tabs.SelectedItem() != tab->item)
+        {
+            pane.Tabs.SelectedItem(tab->item); // -> SelectionChanged -> here again
+            if (pane.tab == tab) return;
+        }
+        WithPane(pane, [&]() {
+            if (m_active) m_active->first_visible = FirstVisibleIndex();
+            m_active = tab;
+            pane.tab = tab;
+            HidePathBox();
+            ShowActiveTab();
+            if (tab->generation == 0) StartLoad(tab);
+        });
+        SaveSession();
+    }
+
+    void MainWindow::RefreshPane(Pane& pane)
+    {
+        if (!pane.tab) return;
+        WithPane(pane, [&]() { ShowActiveTab(); });
+    }
+
+    void MainWindow::SplitActive(core::SplitSide side, TabPtr moving)
+    {
+        if (m_layout.count() >= core::SplitLayout::max_panes) return;
+        const auto from = m_active;
+        const auto id = m_layout.split(m_pane, side);
+        if (!id) return;
+        CreatePane(*id);
+        RebuildLayout();
+        ApplyView();
+        ApplyColumns();
+        if (moving)
+        {
+            MoveTabToPane(moving, *id); // it becomes the new split's tab, and the split the active one
+            return;
+        }
+        // A new split shows the folder of the one it was split from.
+        SwitchPane(*id, false);
+        auto tab = AddTab(from ? from->path : known_folder(FOLDERID_Profile), from ? from->sort : core::SortOrder{}, true, -1,
+                          static_cast<std::int32_t>(*id));
+        if (from)
+        {
+            tab->back = from->back;
+            tab->forward = from->forward;
+            UpdateHeader();
+        }
+        SaveSession();
+    }
+
+    void MainWindow::MoveTabToPane(TabPtr const& tab, std::uint32_t pane_id, std::int32_t index)
+    {
+        if (!tab) return;
+        auto* from = PaneById(tab->pane);
+        auto* to = PaneById(pane_id);
+        if (!from || !to || from == to) return;
+        const bool was_shown = from->tab == tab;
+        if (was_shown) from->tab = nullptr;
+        if (tab == m_active) m_active = nullptr;
+        tab->pane = pane_id;
+        std::uint32_t old_index = 0;
+        if (from->Tabs.TabItems().IndexOf(tab->item, old_index)) from->Tabs.TabItems().RemoveAt(old_index);
+        auto items = to->Tabs.TabItems();
+        if (index >= 0 && static_cast<std::uint32_t>(index) < items.Size()) items.InsertAt(static_cast<std::uint32_t>(index), tab->item);
+        else items.Append(tab->item);
+
+        if (from->Tabs.TabItems().Size() == 0) ClosePane(from->id, false);
+        else if (was_shown)
+        {
+            auto next = TabFor(from->Tabs.SelectedItem());
+            if (!next) next = TabFor(from->Tabs.TabItems().GetAt(0));
+            if (next) ShowTabInPane(*from, next);
+        }
+        ActivateTab(tab); // shown in its new split, which becomes the active one
+        SaveSession();
+    }
+
+    void MainWindow::ClosePane(std::uint32_t id, bool keep_tabs)
+    {
+        if (m_layout.count() <= 1) return;
+        auto* pane = PaneById(id);
+        if (!pane) return;
+        const auto ids = m_layout.panes();
+        const auto it = std::find(ids.begin(), ids.end(), id);
+        if (it == ids.end()) return;
+        const std::uint32_t neighbour = (it + 1 != ids.end()) ? *(it + 1) : *(it - 1);
+        auto* target = PaneById(neighbour);
+
+        // Its tabs go to the neighbour ("Close split"), or are closed with it (its last tab closed).
+        std::vector<TabPtr> tabs;
+        for (auto const& t : m_tabs)
+        {
+            if (t->pane == id) tabs.push_back(t);
+        }
+        for (auto const& t : tabs)
+        {
+            std::uint32_t index = 0;
+            if (pane->Tabs.TabItems().IndexOf(t->item, index)) pane->Tabs.TabItems().RemoveAt(index);
+            if (keep_tabs && target)
             {
-                other = tab;
-                break;
+                t->pane = neighbour;
+                target->Tabs.TabItems().Append(t->item);
+            }
+            else
+            {
+                t->stop.request_stop();
+                t->watcher.reset();
+                m_tabs.erase(std::remove(m_tabs.begin(), m_tabs.end(), t), m_tabs.end());
             }
         }
-        if (!other) other = AddTab(m_active->path, m_active->sort, false);
-        if (!other) return;
-        const std::int32_t o = 1 - m_pane;
-        m_paneTabs[m_pane] = m_active;
-        m_paneTabs[o] = other;
-        m_dual = true;
-        ArrangePanes();
-        if (other->generation == 0) StartLoad(other);
-        RefreshOtherPane();
-        SaveDual();
+
+        const bool was_active = id == m_pane;
+        if (pane->holder)
+        {
+            std::uint32_t index = 0;
+            if (pane->holder.Children().IndexOf(pane->root, index)) pane->holder.Children().RemoveAt(index);
+        }
+        m_layout.remove(id);
+        m_panes.erase(id);
+        if (was_active)
+        {
+            m_pane = neighbour;
+            m_active = P().tab;
+            m_source = P().source;
+        }
+        RebuildLayout();
+        if (was_active && m_active)
+        {
+            UpdateHeader();
+            FocusList();
+        }
+        SaveSession();
     }
 
-    void MainWindow::DisableTwoPanes()
+    void MainWindow::NextSplit()
     {
-        if (!m_dual) return;
-        const std::int32_t o = 1 - m_pane;
-        m_dual = false;
-        m_paneTabs[o] = nullptr;
-        m_sources[o]->Reset(std::make_shared<const app::EntryList>(), L"");
-        OtherDropOutline().Visibility(Visibility::Collapsed);
-        ArrangePanes();
-        SaveDual();
+        const auto ids = m_layout.panes();
+        if (ids.size() <= 1)
+        {
+            SplitActive(core::SplitSide::Right); // one split: F6 makes a second one
+            return;
+        }
+        auto it = std::find(ids.begin(), ids.end(), m_pane);
+        const auto next = (it == ids.end() || it + 1 == ids.end()) ? ids.front() : *(it + 1);
+        SwitchPane(next);
     }
 
-    void MainWindow::SaveDual()
+    void MainWindow::OnSplitRightClick(IInspectable const&, RoutedEventArgs const&) { SplitActive(core::SplitSide::Right); }
+    void MainWindow::OnSplitDownClick(IInspectable const&, RoutedEventArgs const&) { SplitActive(core::SplitSide::Bottom); }
+    void MainWindow::OnNextSplitClick(IInspectable const&, RoutedEventArgs const&) { NextSplit(); }
+    void MainWindow::OnCloseSplitClick(IInspectable const&, RoutedEventArgs const&) { ClosePane(m_pane, true); }
+
+    void MainWindow::UpdatePaneLooks()
     {
+        auto color = [](wchar_t const* key) { return app_resource<Media::SolidColorBrush>(key).Color(); };
+        const bool several = m_panes.size() > 1;
+        for (auto& [id, pane] : m_panes)
+        {
+            const bool active = id == m_pane || !several;
+            pane->tabBack.Color(color(active ? L"DoraActiveBrush" : L"DoraTabHoverBrush"));
+            pane->tabFore.Color(color(active ? L"DoraTextBrush" : L"DoraMutedBrush"));
+            pane->selection.Color(color(active ? L"DoraSelectionBrush" : L"DoraPressedStrongBrush"));
+            pane->selectionHover.Color(color(active ? L"DoraSelectionHoverBrush" : L"DoraPressedStrongBrush"));
+            pane->check.Color(color(active ? L"DoraAccentBrush" : L"DoraDisabledBrush"));
+            pane->heading.Color(color(active ? L"DoraTextBrush" : L"DoraMutedBrush"));
+            pane->Card.BorderBrush(app_resource<Media::Brush>(several && id == m_pane ? L"DoraSplitOutlineBrush" : L"DoraClearBrush"));
+        }
+        // Split > Next / Close only mean something with several splits; at most four.
+        if (SplitMenu())
+        {
+            NextSplitItem().IsEnabled(several);
+            CloseSplitItem().IsEnabled(several);
+            const bool room = m_layout.count() < core::SplitLayout::max_panes;
+            SplitRightItem().IsEnabled(room);
+            SplitDownItem().IsEnabled(room);
+        }
+    }
+
+    void MainWindow::UpdatePaneWidth(Pane& pane)
+    {
+        const double width = pane.Card.ActualWidth();
+        if (width <= 0) return;
+        UpdateSearchWidth(pane);
+        pane.TimingText.Visibility(width < 900 ? Visibility::Collapsed : Visibility::Visible); // timings need room
+        const bool narrow = width < 760;
+        const bool very_narrow = width < 560;
+        if (narrow != pane.narrow || very_narrow != pane.veryNarrow)
+        {
+            pane.narrow = narrow;
+            pane.veryNarrow = very_narrow;
+            ApplyColumns();
+            if (pane.tab) WithPane(pane, [&]() { UpdateHeader(); }); // fewer parent folders when narrow
+        }
+    }
+
+    void MainWindow::UpdateCaptionRegions()
+    {
+        if (!m_hwnd || !Root().XamlRoot()) return;
         try
         {
-            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"twoPanes", box_value(m_dual));
+            const double scale = Root().XamlRoot().RasterizationScale();
+            std::vector<Windows::Graphics::RectInt32> rects;
+            auto add = [&](FrameworkElement const& element) {
+                if (!element || element.ActualWidth() <= 0 || element.ActualHeight() <= 0) return;
+                const auto origin = element.TransformToVisual(Root()).TransformPoint({ 0, 0 });
+                rects.push_back({ static_cast<std::int32_t>(origin.X * scale), static_cast<std::int32_t>(origin.Y * scale),
+                                  static_cast<std::int32_t>(element.ActualWidth() * scale),
+                                  static_cast<std::int32_t>(element.ActualHeight() * scale) });
+            };
+            add(LogoArea());
+            const double host_width = SplitHost().ActualWidth();
+            for (auto& [id, pane] : m_panes)
+            {
+                if (!pane->root.XamlRoot()) continue;
+                const auto origin = pane->root.TransformToVisual(SplitHost()).TransformPoint({ 0, 0 });
+                const bool top = origin.Y < 1;
+                const bool right = origin.X + pane->root.ActualWidth() > host_width - 1;
+                // The top-right split's tabs stay clear of the caption buttons (min/max/close).
+                pane->Tabs.Margin(ThicknessHelper::FromLengths(0, 0, top && right ? std::max(0.0, m_captionInset - 8) : 0, 0));
+                if (top) add(pane->DragRegion);
+            }
+            Microsoft::UI::Input::InputNonClientPointerSource::GetForWindowId(AppWindow().Id())
+                .SetRegionRects(Microsoft::UI::Input::NonClientRegionKind::Caption, rects);
         }
         catch (...)
         {
         }
     }
 
-    void MainWindow::OnTwoPanesClick(IInspectable const&, RoutedEventArgs const&)
+    std::optional<core::SplitSide> MainWindow::SplitSideAt(Pane& pane, Windows::Foundation::Point point)
     {
-        if (m_dual) DisableTwoPanes();
-        else EnableTwoPanes();
+        if (m_layout.count() >= core::SplitLayout::max_panes) return std::nullopt;
+        const double width = pane.Card.ActualWidth();
+        const double height = pane.Card.ActualHeight();
+        if (width <= 0 || height <= 0) return std::nullopt;
+        const double dx = point.X / width - 0.5;
+        const double dy = point.Y / height - 0.5;
+        // The middle of another split: move the tab there (no new split).
+        if (m_draggedTab && m_draggedTab->pane != pane.id && std::abs(dx) < 0.2 && std::abs(dy) < 0.2) return std::nullopt;
+        if (std::abs(dx) >= std::abs(dy)) return dx < 0 ? core::SplitSide::Left : core::SplitSide::Right;
+        return dy < 0 ? core::SplitSide::Top : core::SplitSide::Bottom;
     }
 
-    // Before a tab goes away: a pane showing it gets another tab (or two panes become one).
-    void MainWindow::ReleasePaneOf(TabPtr const& tab)
+    void MainWindow::OnPaneDragOver(Pane& pane, DragEventArgs const& args)
     {
-        if (!m_dual || (tab != m_paneTabs[0] && tab != m_paneTabs[1])) return;
-        TabPtr spare;
-        for (auto const& t : m_tabs)
+        if (!m_draggedTab) return;
+        using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
+        // A split's only tab cannot split its own split.
+        if (m_draggedTab->pane == pane.id && pane.Tabs.TabItems().Size() <= 1)
         {
-            if (t != tab && t != m_paneTabs[0] && t != m_paneTabs[1])
+            args.AcceptedOperation(Op::None);
+            pane.SplitZone.Visibility(Visibility::Collapsed);
+            return;
+        }
+        const auto side = SplitSideAt(pane, args.GetPosition(pane.Card));
+        if (!side && m_draggedTab->pane == pane.id)
+        {
+            args.AcceptedOperation(Op::None); // already here, and no room for another split
+            pane.SplitZone.Visibility(Visibility::Collapsed);
+            return;
+        }
+        args.AcceptedOperation(Op::Move);
+        args.DragUIOverride().IsGlyphVisible(false);
+        args.DragUIOverride().IsCaptionVisible(false);
+        const double half_w = pane.Card.ActualWidth() / 2;
+        const double half_h = pane.Card.ActualHeight() / 2;
+        Thickness margin = ThicknessHelper::FromUniformLength(8);
+        wchar_t const* text = L"Move here";
+        if (side)
+        {
+            switch (*side)
             {
-                spare = t;
+            case core::SplitSide::Left: margin.Right = half_w + 4; text = L"Split left"; break;
+            case core::SplitSide::Right: margin.Left = half_w + 4; text = L"Split right"; break;
+            case core::SplitSide::Top: margin.Bottom = half_h + 4; text = L"Split up"; break;
+            case core::SplitSide::Bottom: margin.Top = half_h + 4; text = L"Split down"; break;
+            }
+        }
+        pane.SplitZone.Margin(margin);
+        pane.SplitZoneText.Text(text);
+        pane.SplitZone.Visibility(Visibility::Visible);
+        for (auto& [id, other] : m_panes)
+        {
+            if (other.get() != &pane) other->SplitZone.Visibility(Visibility::Collapsed);
+        }
+    }
+
+    void MainWindow::OnPaneDrop(Pane& pane, DragEventArgs const& args)
+    {
+        pane.SplitZone.Visibility(Visibility::Collapsed);
+        auto tab = std::exchange(m_draggedTab, nullptr);
+        if (!tab) return;
+        if (tab->pane == pane.id && pane.Tabs.TabItems().Size() <= 1) return;
+        const auto side = SplitSideAt(pane, args.GetPosition(pane.Card));
+        // After the drag has fully finished: TabView still updates its own list while it ends.
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low,
+                                [weak = get_weak(), tab, side, id = pane.id]() {
+                                    auto self = weak.get();
+                                    if (!self || !self->PaneById(id)) return;
+                                    if (side)
+                                    {
+                                        self->SwitchPane(id, false);
+                                        self->SplitActive(*side, tab);
+                                    }
+                                    else if (tab->pane != id) self->MoveTabToPane(tab, id);
+                                });
+    }
+
+    // ---- commands and their keys -----------------------------------------------------------------
+    //
+    // Every keyboard command is listed once here with its default keys. The keys are the person's
+    // to change (Settings > Shortcuts; saved as differences in LocalSettings "shortcuts"), and the
+    // menus show whatever they currently are. One window-wide handler (OnWindowKeyDown) runs them.
+
+    void MainWindow::BuildCommands()
+    {
+        using C = core::KeyChord;
+        constexpr std::uint32_t ctrl = C::Ctrl, shift = C::Shift, alt = C::Alt;
+        core::Keymap::Bindings defaults;
+        auto add = [&](wchar_t const* id, wchar_t const* label, wchar_t const* group, bool in_list,
+                       std::vector<C> chords, std::function<void(MainWindow&)> run) {
+            m_commands.push_back({ id, label, group, in_list, [this, run]() { run(*this); } });
+            defaults[id] = std::move(chords);
+        };
+        auto key = [](std::uint32_t vk, std::uint32_t mods = 0) { return C{ vk, mods }; };
+
+        add(L"nav.back", L"Back", L"NAVIGATION", false, { key(VK_LEFT, alt) }, [](MainWindow& w) { w.GoBack(); });
+        add(L"nav.forward", L"Forward", L"NAVIGATION", false, { key(VK_RIGHT, alt) }, [](MainWindow& w) { w.ForwardOrMenu(); });
+        add(L"nav.up", L"Up one folder", L"NAVIGATION", false, { key(VK_UP, alt) }, [](MainWindow& w) { w.GoUp(); });
+        add(L"nav.refresh", L"Refresh", L"NAVIGATION", false, { key(VK_F5) }, [](MainWindow& w) { if (w.m_active) w.StartLoad(w.m_active); });
+        add(L"nav.path", L"Type a path", L"NAVIGATION", false, { key('L', ctrl), key('D', alt), key(VK_F4) }, [](MainWindow& w) { w.ShowPathBox(); });
+        add(L"nav.find", L"Search", L"NAVIGATION", false, { key('F', ctrl), key('E', ctrl) }, [](MainWindow& w) {
+            w.FilterBox().Focus(FocusState::Programmatic);
+            w.FilterBox().SelectAll();
+        });
+
+        add(L"tab.new", L"New tab", L"TABS", false, { key('T', ctrl) }, [](MainWindow& w) { w.AddTab(known_folder(FOLDERID_Profile), {}, true); });
+        add(L"tab.close", L"Close tab", L"TABS", false, { key('W', ctrl), key(VK_F4, ctrl) }, [](MainWindow& w) { w.CloseTab(w.m_active); });
+        add(L"tab.reopen", L"Reopen closed tab", L"TABS", false, { key('T', ctrl | shift) }, [](MainWindow& w) { w.ReopenClosedTab(); });
+        add(L"tab.next", L"Next tab", L"TABS", false, { key(VK_TAB, ctrl) }, [](MainWindow& w) {
+            const auto count = static_cast<std::int32_t>(w.Tabs().TabItems().Size());
+            if (count > 0) w.SelectTabAt((w.Tabs().SelectedIndex() + 1) % count);
+        });
+        add(L"tab.previous", L"Previous tab", L"TABS", false, { key(VK_TAB, ctrl | shift) }, [](MainWindow& w) {
+            const auto count = static_cast<std::int32_t>(w.Tabs().TabItems().Size());
+            if (count > 0) w.SelectTabAt((w.Tabs().SelectedIndex() - 1 + count) % count);
+        });
+        static constexpr wchar_t const* tab_ids[]{ L"tab.1", L"tab.2", L"tab.3", L"tab.4", L"tab.5", L"tab.6", L"tab.7", L"tab.8" };
+        static constexpr wchar_t const* tab_labels[]{ L"Go to tab 1", L"Go to tab 2", L"Go to tab 3", L"Go to tab 4",
+                                                      L"Go to tab 5", L"Go to tab 6", L"Go to tab 7", L"Go to tab 8" };
+        for (std::int32_t i = 0; i < 8; ++i)
+            add(tab_ids[i], tab_labels[i], L"TABS", false, { key('1' + i, ctrl) }, [i](MainWindow& w) { w.SelectTabAt(i); });
+        add(L"tab.last", L"Go to the last tab", L"TABS", false, { key('9', ctrl) }, [](MainWindow& w) {
+            w.SelectTabAt(static_cast<std::int32_t>(w.Tabs().TabItems().Size()) - 1);
+        });
+
+        add(L"split.right", L"Split right", L"SPLITS", false, { key(VK_OEM_5, ctrl) }, [](MainWindow& w) { w.SplitActive(core::SplitSide::Right); });
+        add(L"split.down", L"Split down", L"SPLITS", false, { key(VK_OEM_5, ctrl | shift) }, [](MainWindow& w) { w.SplitActive(core::SplitSide::Bottom); });
+        add(L"split.next", L"Next split", L"SPLITS", false, { key(VK_F6) }, [](MainWindow& w) { w.NextSplit(); });
+        add(L"split.close", L"Close split", L"SPLITS", false, {}, [](MainWindow& w) { w.ClosePane(w.m_pane, true); });
+
+        add(L"file.copy", L"Copy", L"FILES", true, { key('C', ctrl) }, [](MainWindow& w) { w.CopySelection(false); });
+        add(L"file.cut", L"Cut", L"FILES", true, { key('X', ctrl) }, [](MainWindow& w) { w.CopySelection(true); });
+        add(L"file.paste", L"Paste", L"FILES", true, { key('V', ctrl) }, [](MainWindow& w) { w.PasteHere(); });
+        add(L"file.delete", L"Delete", L"FILES", true, { key(VK_DELETE) }, [](MainWindow& w) { w.DeleteSelection(false); });
+        add(L"file.deletePermanently", L"Delete permanently", L"FILES", true, { key(VK_DELETE, shift) }, [](MainWindow& w) { w.DeleteSelection(true); });
+        add(L"file.rename", L"Rename", L"FILES", true, { key(VK_F2) }, [](MainWindow& w) {
+            if (w.List().SelectedRanges().Size() > 0) w.BeginRename(w.List().SelectedIndex());
+        });
+        add(L"file.newFolder", L"New folder", L"FILES", false, { key('N', ctrl | shift) }, [](MainWindow& w) { w.CreateNewItem(true); });
+        add(L"file.copyPath", L"Copy path", L"FILES", true, { key('C', ctrl | shift) }, [](MainWindow& w) { w.CopyPaths(false); });
+        add(L"file.openWith", L"Open with (files) / Properties (folders)", L"FILES", true, { key(VK_RETURN, alt) }, [](MainWindow& w) {
+            const auto picked = w.SelectedEntries();
+            if (picked.size() == 1 && !picked.front().is_directory() && w.m_active && !w.InPlace())
+                app::shell::OpenWith(w.m_hwnd, join(w.m_active->path, picked.front().name));
+            else
+                w.ShowProperties();
+        });
+
+        add(L"view.details", L"Details view", L"VIEW", false, { key('6', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(0); });
+        add(L"view.small", L"Small icons", L"VIEW", false, { key('4', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(1); });
+        add(L"view.medium", L"Medium icons", L"VIEW", false, { key('3', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(2); });
+        add(L"view.large", L"Large icons", L"VIEW", false, { key('2', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(3); });
+        add(L"app.settings", L"Settings", L"VIEW", false, { key(VK_OEM_COMMA, ctrl) }, [](MainWindow& w) { w.OpenSettings(); });
+
+        m_keymap = core::Keymap{ std::move(defaults) };
+        try
+        {
+            if (auto saved = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"shortcuts"))
+                m_keymap.apply_changes(unbox_value<hstring>(saved).c_str());
+        }
+        catch (...)
+        {
+        }
+    }
+
+    MainWindow::Command const* MainWindow::FindCommand(std::wstring_view id) const
+    {
+        for (auto const& command : m_commands)
+        {
+            if (command.id == id) return &command;
+        }
+        return nullptr;
+    }
+
+    void MainWindow::OnWindowKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
+    {
+        const auto vk = static_cast<std::uint32_t>(args.Key());
+        switch (vk)
+        {
+        case VK_CONTROL: case VK_SHIFT: case VK_MENU: case VK_LWIN: case VK_RWIN:
+        case VK_LCONTROL: case VK_RCONTROL: case VK_LSHIFT: case VK_RSHIFT: case VK_LMENU: case VK_RMENU:
+            return;
+        default: break;
+        }
+        std::uint32_t modifiers = 0;
+        if (::GetKeyState(VK_CONTROL) < 0) modifiers |= core::KeyChord::Ctrl;
+        if (::GetKeyState(VK_SHIFT) < 0) modifiers |= core::KeyChord::Shift;
+        if (::GetKeyState(VK_MENU) < 0) modifiers |= core::KeyChord::Alt;
+        const auto id = m_keymap.command_for({ vk, modifiers });
+        if (!id) return;
+        auto const* command = FindCommand(*id);
+        if (!command) return;
+
+        // Where the keyboard is: a file list (or an empty folder's focus holder), or a text field.
+        auto focused = Input::FocusManager::GetFocusedElement(Root().XamlRoot()).try_as<DependencyObject>();
+        bool in_list = false;
+        for (auto node = focused; node && !in_list; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            for (auto& [pane_id, pane] : m_panes)
+            {
+                if (node == pane->FileList || node == pane->FocusSink)
+                {
+                    in_list = true;
+                    break;
+                }
+            }
+        }
+        const bool typing = focused && (focused.try_as<TextBox>() || focused.try_as<AutoSuggestBox>());
+        if (command->in_list && !in_list) return; // e.g. Ctrl+C in the path box copies text
+        if (typing)
+        {
+            // Keys a text field needs for itself stay with it.
+            const bool plain = (modifiers & (core::KeyChord::Ctrl | core::KeyChord::Alt)) == 0 && !(vk >= VK_F1 && vk <= VK_F24);
+            const bool editing = modifiers == core::KeyChord::Ctrl &&
+                                 (vk == 'A' || vk == 'C' || vk == 'V' || vk == 'X' || vk == 'Z' || vk == 'Y' || vk == VK_LEFT ||
+                                  vk == VK_RIGHT || vk == VK_BACK || vk == VK_DELETE || vk == VK_HOME || vk == VK_END);
+            if (plain || editing) return;
+        }
+        args.Handled(true);
+        command->run();
+    }
+
+    void MainWindow::ForwardOrMenu()
+    {
+        // In the list with something selected, Alt+Right opens the item menu (feedback.md);
+        // anywhere else it is Forward (mouse button 5 is Forward too).
+        auto focused = Input::FocusManager::GetFocusedElement(List().XamlRoot()).try_as<DependencyObject>();
+        bool in_list = false;
+        for (auto node = focused; node; node = Media::VisualTreeHelper::GetParent(node))
+        {
+            if (node == List())
+            {
+                in_list = true;
                 break;
             }
         }
-        const std::int32_t o = 1 - m_pane;
-        if (tab == m_paneTabs[o])
-        {
-            if (spare)
-            {
-                m_paneTabs[o] = spare;
-                if (spare->generation == 0) StartLoad(spare);
-                RefreshOtherPane();
-            }
-            else DisableTwoPanes();
-        }
-        else if (!spare)
-        {
-            // The active pane's tab is closing and no tab is free for it: one pane, showing the
-            // other pane's tab (CloseTab activates it next).
-            DisableTwoPanes();
-        }
-        else m_nextActive = spare; // CloseTab activates this one, not the other pane's tab
+        if (in_list && List().SelectedRanges().Size() > 0) ShowDoraMenuAtSelection();
+        else GoForward();
     }
 
-    bool MainWindow::IsOtherList(IInspectable const& sender)
+    std::wstring MainWindow::ChordText(core::KeyChord chord) const
     {
-        return m_dual && sender && sender != List().as<IInspectable>();
+        std::wstring text;
+        if (chord.modifiers & core::KeyChord::Ctrl) text += L"Ctrl+";
+        if (chord.modifiers & core::KeyChord::Shift) text += L"Shift+";
+        if (chord.modifiers & core::KeyChord::Alt) text += L"Alt+";
+        const auto vk = chord.key;
+        switch (vk)
+        {
+        case VK_LEFT: return text + L"Left";
+        case VK_RIGHT: return text + L"Right";
+        case VK_UP: return text + L"Up";
+        case VK_DOWN: return text + L"Down";
+        case VK_RETURN: return text + L"Enter";
+        case VK_ESCAPE: return text + L"Esc";
+        case VK_SPACE: return text + L"Space";
+        case VK_TAB: return text + L"Tab";
+        case VK_BACK: return text + L"Backspace";
+        case VK_DELETE: return text + L"Del";
+        case VK_INSERT: return text + L"Ins";
+        case VK_HOME: return text + L"Home";
+        case VK_END: return text + L"End";
+        case VK_PRIOR: return text + L"PgUp";
+        case VK_NEXT: return text + L"PgDn";
+        default: break;
+        }
+        if (vk >= VK_F1 && vk <= VK_F24) return text + L"F" + std::to_wstring(vk - VK_F1 + 1);
+        if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) return text + static_cast<wchar_t>(vk);
+        if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return text + L"Num " + std::to_wstring(vk - VK_NUMPAD0);
+        // Punctuation: what this keyboard layout prints on the key ("\", ",", "ő"...).
+        if (const auto ch = static_cast<wchar_t>(::MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR) & 0x7FFF); ch > L' ')
+            return text + static_cast<wchar_t>(::towupper(ch));
+        wchar_t name[64]{};
+        if (::GetKeyNameTextW(static_cast<LONG>(::MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16), name, 64) > 0) return text + name;
+        return text + L"Key " + std::to_wstring(vk);
     }
 
-    void MainWindow::OtherPaneDragOver(DragEventArgs const& args)
+    std::wstring MainWindow::KeysText(wchar_t const* id) const
     {
-        using Op = Windows::ApplicationModel::DataTransfer::DataPackageOperation;
-        auto tab = m_paneTabs[1 - m_pane];
-        if (!tab || !args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems()))
-        {
-            args.AcceptedOperation(Op::None);
-            return;
-        }
-        // Into the folder that pane shows (rows there are not targets: predictable copy/move
-        // between the panes).
-        const auto plan = PlanDropTo(tab->path, args.Modifiers());
-        HideDropHighlight();
-        if (!plan.valid)
-        {
-            args.AcceptedOperation(Op::None);
-            ApplyDragLook(args, true);
-            args.DragUIOverride().IsGlyphVisible(false);
-            OtherDropOutline().Visibility(Visibility::Collapsed);
-            return;
-        }
-        args.AcceptedOperation(plan.move ? Op::Move : Op::Copy);
-        ApplyDragLook(args, plan.move);
-        OtherDropOutline().Visibility(Visibility::Visible);
+        auto const& chords = m_keymap.chords(id);
+        return chords.empty() ? std::wstring{} : ChordText(chords.front());
+    }
+
+    void MainWindow::ApplyKeyTexts()
+    {
+        auto set = [&](MenuFlyoutItem const& item, wchar_t const* id) { item.KeyboardAcceleratorTextOverride(KeysText(id)); };
+        ViewDetailsItem().KeyboardAcceleratorTextOverride(KeysText(L"view.details"));
+        ViewSmallItem().KeyboardAcceleratorTextOverride(KeysText(L"view.small"));
+        ViewMediumItem().KeyboardAcceleratorTextOverride(KeysText(L"view.medium"));
+        ViewLargeItem().KeyboardAcceleratorTextOverride(KeysText(L"view.large"));
+        set(SettingsItem(), L"app.settings");
+        set(NewFolderItem(), L"file.newFolder");
+        set(SplitRightItem(), L"split.right");
+        set(SplitDownItem(), L"split.down");
+        set(NextSplitItem(), L"split.next");
+        set(CloseSplitItem(), L"split.close");
+        for (auto& [id, pane] : m_panes) ApplyKeyTexts(*pane);
+    }
+
+    void MainWindow::ApplyKeyTexts(Pane& pane)
+    {
+        auto tip = [&](wchar_t const* text, wchar_t const* id) {
+            const auto keys = KeysText(id);
+            return box_value(keys.empty() ? std::wstring{ text } : std::wstring{ text } + L" (" + keys + L")");
+        };
+        ToolTipService::SetToolTip(pane.BackButton, tip(L"Back", L"nav.back"));
+        ToolTipService::SetToolTip(pane.ForwardButton, tip(L"Forward", L"nav.forward"));
+        ToolTipService::SetToolTip(pane.PathArea, tip(L"Click to type a path", L"nav.path"));
+        const auto find = KeysText(L"nav.find");
+        pane.FilterBox.PlaceholderText(find.empty() ? L"Search" : L"Search   " + find);
     }
 }

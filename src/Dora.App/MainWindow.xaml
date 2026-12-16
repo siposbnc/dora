@@ -52,7 +52,7 @@
                         <Button.OpacityTransition>
                             <ScalarTransition Duration="0:0:0.15" />
                         </Button.OpacityTransition>
-                        <Border Width="16" Height="16" CornerRadius="5" Background="{StaticResource DoraAccentBrush}">
+                        <Border Width="16" Height="16" CornerRadius="5" Background="{ThemeResource DoraPaneCheckBrush}">
                             <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                         </Border>
                     </Button>
@@ -62,49 +62,385 @@
                     </TextBlock>
                 </Grid>
             </DataTemplate>
+
+            <!-- Details view rows. -->
+            <Style x:Key="DetailsItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="Height" Value="34" />
+                <Setter Property="Padding" Value="8,0,18,0" />
+                <!-- No system focus rectangle; the template draws a quiet outline only for the
+                     keyboard cursor on an unselected row (see UpdateFocusVisual). -->
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <!-- Template fills the whole row, so the cursor outline is full height. -->
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+            <DataTemplate x:Key="DetailsTemplate" x:DataType="local:FileItem">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="166" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="112" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.ColumnSpan="7" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
+                            BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="20" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <!-- Checkmark: only on rows of a multi-selection. Click it to drop that row. -->
+                        <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick"
+                                Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
+                                IsTabStop="False" AutomationProperties.Name="Remove from selection">
+                            <Button.OpacityTransition>
+                                <ScalarTransition Duration="0:0:0.15" />
+                            </Button.OpacityTransition>
+                            <Border Width="16" Height="16" CornerRadius="5" Background="{ThemeResource DoraPaneCheckBrush}">
+                                <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
+                            </Border>
+                        </Button>
+                        <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
+                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}"
+                                      Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
+                            <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
+                        </Grid>
+                        <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Foreground="{StaticResource DoraTextBrush}">
+                            <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind SyncGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
+                        </TextBlock>
+                    </Grid>
+                    <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                               Foreground="{StaticResource DoraFaintBrush}" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind Created}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                               Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind TypeName}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                    <TextBlock Grid.Column="4" Text="{x:Bind ExtensionText}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                    <TextBlock Grid.Column="5" Text="{x:Bind Attributes}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                               FontFamily="Consolas" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                    <TextBlock Grid.Column="6" Text="{x:Bind Size}" FontSize="12" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" Foreground="{StaticResource DoraFaintBrush}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- One split ("pane"): its own tab strip above its card (header, column labels, list,
+                 footer). MainWindow::CreatePane makes one per split from this template, finds the
+                 named parts and wires their events in code (design: Dora Split View canvas). -->
+            <DataTemplate x:Key="PaneTemplate">
+                <Grid x:Name="PaneRoot" Background="Transparent">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="40" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TabView x:Name="Tabs" VerticalAlignment="Stretch" TabWidthMode="SizeToContent"
+                             CloseButtonOverlayMode="OnPointerOver" IsAddTabButtonVisible="True"
+                             CanReorderTabs="True" CanDragTabs="True" AllowDropTabs="True">
+                        <TabView.Resources>
+                            <!-- Quiet, text-only tabs: no strip background, a soft pill when selected
+                                 (the selected look is set per split in code: brighter in the active one). -->
+                            <SolidColorBrush x:Key="TabViewBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="DoraTabHoverBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="DoraTabHoverBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="DoraMutedBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="DoraTextBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderCloseButtonForeground" ResourceKey="DoraMutedBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderCloseButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                            <StaticResource x:Key="TabViewItemHeaderCloseButtonBackgroundPointerOver" ResourceKey="DoraCloseHoverBrush" />
+                            <SolidColorBrush x:Key="TabViewItemSeparator" Color="Transparent" />
+                            <StaticResource x:Key="TabViewButtonForeground" ResourceKey="DoraMutedBrush" />
+                            <StaticResource x:Key="TabViewButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
+                            <StaticResource x:Key="TabViewButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                        </TabView.Resources>
+                        <TabView.TabStripFooter>
+                            <Grid x:Name="DragRegion" Background="Transparent" MinWidth="80" />
+                        </TabView.TabStripFooter>
+                    </TabView>
+
+                    <Grid x:Name="Card" Grid.Row="1" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}"
+                          BorderThickness="1" BorderBrush="{StaticResource DoraClearBrush}" AllowDrop="True">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.Resources>
+                            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraPressedBrush" />
+                            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedStrongBrush" />
+                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                            <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
+                            <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DoraDisabledBrush" />
+                        </Grid.Resources>
+
+                        <!-- Header: back/forward, path as heading, search, + and ... -->
+                        <Grid x:Name="HeaderRow" Grid.Row="0" Padding="24,20,24,12" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                <Button x:Name="BackButton" Style="{StaticResource DoraQuietButton}" Width="32" Padding="0"
+                                        HorizontalContentAlignment="Center" Foreground="{StaticResource DoraTextBrush}"
+                                        ToolTipService.ToolTip="Back (Alt+Left)">
+                                    <FontIcon Glyph="&#xE76B;" FontSize="14" />
+                                </Button>
+                                <Button x:Name="ForwardButton" Style="{StaticResource DoraQuietButton}" Width="32" Padding="0"
+                                        HorizontalContentAlignment="Center" Foreground="{StaticResource DoraTextBrush}"
+                                        ToolTipService.ToolTip="Forward (Alt+Right)">
+                                    <FontIcon Glyph="&#xE76C;" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                            <!-- Path area: folder names navigate; a click anywhere else turns it into an editable path. -->
+                            <Grid x:Name="PathArea" Grid.Column="1" VerticalAlignment="Center" MinHeight="40" CornerRadius="8"
+                                  Background="Transparent" ToolTipService.ToolTip="Click to type a path (Ctrl+L)">
+                                <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                                <!-- A path, or words like "d dev dora" (each word one folder deeper). -->
+                                <AutoSuggestBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
+                                                UpdateTextOnSelect="True" MaxSuggestionListHeight="360" CornerRadius="9"
+                                                PlaceholderText="A path, or words: d dev dora">
+                                    <!-- Suggestions on the menu surface (design system: TextField, Menu). -->
+                                    <AutoSuggestBox.Resources>
+                                        <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+                                        <Thickness x:Key="AutoSuggestListBorderThemeThickness">1</Thickness>
+                                        <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+                                        <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+                                        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraOverlayHoverBrush" />
+                                        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraOverlayPressedBrush" />
+                                        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraOverlayPressedBrush" />
+                                        <StaticResource x:Key="ListViewItemForeground" ResourceKey="DoraTextBrush" />
+                                        <StaticResource x:Key="ListViewItemForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                                        <StaticResource x:Key="ListViewItemForegroundSelected" ResourceKey="DoraTextBrush" />
+                                        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                                    </AutoSuggestBox.Resources>
+                                </AutoSuggestBox>
+                            </Grid>
+
+                            <!-- Search: filters this folder as you type; with "Subfolders" on, Enter searches below it. -->
+                            <Grid x:Name="SearchArea" Grid.Column="2" Width="300" Height="36" CornerRadius="10" Padding="11,0,3,0"
+                                  ColumnSpacing="8" Background="{StaticResource DoraRaisedBrush}" VerticalAlignment="Center"
+                                  BorderThickness="1" BorderBrush="{StaticResource DoraClearBrush}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Center" />
+                                <TextBox x:Name="FilterBox" Grid.Column="1" VerticalAlignment="Center" BorderThickness="0" Padding="0,5,0,5"
+                                         MinHeight="0" Background="Transparent" PlaceholderText="Search   Ctrl F">
+                                    <!-- The box itself is see-through; the search area around it shows the focus edge. -->
+                                    <TextBox.Resources>
+                                        <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                        <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                        <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                                    </TextBox.Resources>
+                                </TextBox>
+                                <!-- A chip (design system: Button): quiet when off, accent wash when on. -->
+                                <ToggleButton x:Name="SubfoldersToggle" Grid.Column="2" Height="28" Padding="8,0" CornerRadius="7"
+                                              FontSize="12" Content="Subfolders"
+                                              FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0"
+                                              ToolTipService.ToolTip="Search this folder and everything below it (Enter)">
+                                    <ToggleButton.Resources>
+                                        <StaticResource x:Key="ToggleButtonBackground" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
+                                        <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
+                                        <StaticResource x:Key="ToggleButtonForeground" ResourceKey="DoraMutedBrush" />
+                                        <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                                        <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="DoraAccentFillBrush" />
+                                        <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="DoraAccentFillStrongBrush" />
+                                        <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="DoraAccentFillBrush" />
+                                        <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="DoraAccentBrush" />
+                                        <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="DoraAccentBrush" />
+                                        <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="DoraAccentBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="DoraClearBrush" />
+                                        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="DoraClearBrush" />
+                                    </ToggleButton.Resources>
+                                </ToggleButton>
+                            </Grid>
+
+                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button x:Name="NewButton" Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
+                                        HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
+                                        Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="New">
+                                    <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                </Button>
+                                <Button x:Name="MoreButton" Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
+                                        HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
+                                        Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="View and more">
+                                    <FontIcon Glyph="&#xE712;" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Column labels (click to sort). Columns: Name, Modified, Created, Type,
+                             Extension, Attributes, Size. Optional ones are set to width 0 and collapsed
+                             (ApplyColumns); each carries its own 16 px gap. Right-click to choose columns. -->
+                        <Grid x:Name="ColumnHeader" Grid.Row="1" Padding="50,4,30,8" Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="166" />
+                                <ColumnDefinition Width="0" />
+                                <ColumnDefinition Width="0" />
+                                <ColumnDefinition Width="0" />
+                                <ColumnDefinition Width="0" />
+                                <ColumnDefinition Width="112" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.Resources>
+                                <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="Transparent" />
+                            </Grid.Resources>
+                            <Button x:Name="NameHeader" Grid.Column="0" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Name" FontSize="12" />
+                                    <FontIcon x:Name="NameArrow" FontSize="10" Glyph="&#xE70E;" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    Margin="16,0,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock x:Name="ModifiedHeaderText" Text="Modified" FontSize="12" />
+                                    <FontIcon x:Name="ModifiedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="CreatedHeader" Grid.Column="2" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    Margin="16,0,0,0" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Created" FontSize="12" />
+                                    <FontIcon x:Name="CreatedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="TypeHeader" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    Margin="16,0,0,0" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Type" FontSize="12" />
+                                    <FontIcon x:Name="TypeArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ExtensionHeader" Grid.Column="4" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    Margin="16,0,0,0" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Ext" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="AttributesHeader" Grid.Column="5" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    Margin="16,0,0,0" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Attr" FontSize="12" />
+                                    <FontIcon x:Name="AttributesArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="SizeHeader" Grid.Column="6" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                                    HorizontalAlignment="Right" HorizontalContentAlignment="Right">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <TextBlock Text="Size" FontSize="12" />
+                                    <FontIcon x:Name="SizeArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+
+                        <!-- The file list (selection colours are set per split in code). -->
+                        <ListView x:Name="FileList" Grid.Row="2" KeyboardAcceleratorPlacementMode="Hidden" Padding="12,0,12,4"
+                                  SelectionMode="Extended" IsItemClickEnabled="False" AllowDrop="True"
+                                  ItemTemplate="{StaticResource DetailsTemplate}" ItemContainerStyle="{StaticResource DetailsItemStyle}">
+                            <ListView.Resources>
+                                <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraHoverBrush" />
+                                <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
+                            </ListView.Resources>
+                        </ListView>
+
+                        <!-- Drag-selection rectangle and drop target, drawn over the list -->
+                        <Canvas x:Name="MarqueeLayer" Grid.Row="2">
+                            <Rectangle x:Name="DropHighlight" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
+                                       Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillBrush}" />
+                            <!-- Inline rename: placed over the row being renamed. -->
+                            <TextBox x:Name="RenameBox" Visibility="Collapsed" Height="30" MinHeight="0" Padding="8,4" FontSize="14"
+                                     IsHitTestVisible="True" />
+                            <Rectangle x:Name="Marquee" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="4" RadiusY="4" StrokeThickness="1"
+                                       Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillStrongBrush}" />
+                        </Canvas>
+
+                        <!-- Holds keyboard focus while the list is empty (an empty ListView cannot). -->
+                        <ContentControl x:Name="FocusSink" Grid.Row="2" Width="0" Height="0" IsTabStop="True"
+                                        UseSystemFocusVisuals="False" AutomationProperties.Name="Empty folder" />
+
+                        <!-- Shown when a folder takes a while and nothing has arrived yet -->
+                        <StackPanel x:Name="LoadingPanel" Grid.Row="2" Visibility="Collapsed" Spacing="12"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ProgressRing IsActive="True" Width="28" Height="28" Foreground="{StaticResource DoraAccentBrush}" />
+                            <TextBlock x:Name="LoadingText" Text="Loading…" Foreground="{StaticResource DoraMutedBrush}" HorizontalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- Empty / error message -->
+                        <TextBlock x:Name="ListMessage" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
+                                   MaxWidth="420" TextAlignment="Center" />
+
+                        <!-- Footer: counts, selection, timings -->
+                        <Grid Grid.Row="3" Padding="30,10,30,14" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
+                              CornerRadius="0,0,14,14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="CountText" FontSize="12" Foreground="{StaticResource DoraFaintBrush}" />
+                            <TextBlock x:Name="SelectionText" Grid.Column="1" FontSize="12" Foreground="{StaticResource DoraTextBrush}" />
+                            <TextBlock x:Name="TimingText" Grid.Column="2" FontSize="12" Foreground="{StaticResource DoraFaintBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Grid>
+
+                        <!-- While a tab is dragged over this split: the half it would become (or the
+                             whole card: the tab moves into this split). -->
+                        <Border x:Name="SplitZone" Grid.RowSpan="4" Visibility="Collapsed" IsHitTestVisible="False" Margin="8"
+                                CornerRadius="12" BorderThickness="1.5" BorderBrush="{StaticResource DoraAccentBrush}"
+                                Background="{StaticResource DoraAccentFillStrongBrush}">
+                            <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="10,5,10,6" CornerRadius="7"
+                                    Background="{StaticResource DoraOverlayBrush}" BorderThickness="1"
+                                    BorderBrush="{StaticResource DoraOverlayBorderBrush}">
+                                <TextBlock x:Name="SplitZoneText" FontSize="12" Foreground="{StaticResource DoraTextBrush}" />
+                            </Border>
+                        </Border>
+                    </Grid>
+                </Grid>
+            </DataTemplate>
         </Grid.Resources>
 
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid.KeyboardAccelerators>
-            <KeyboardAccelerator Key="Left" Modifiers="Menu" Invoked="OnBackAccelerator" />
-            <KeyboardAccelerator Key="Right" Modifiers="Menu" Invoked="OnForwardAccelerator" />
-            <KeyboardAccelerator Key="Up" Modifiers="Menu" Invoked="OnUpAccelerator" />
-            <KeyboardAccelerator Key="F5" Invoked="OnRefreshAccelerator" />
-            <KeyboardAccelerator Key="L" Modifiers="Control" Invoked="OnEditPathAccelerator" />
-            <KeyboardAccelerator Key="D" Modifiers="Menu" Invoked="OnEditPathAccelerator" />
-            <KeyboardAccelerator Key="F4" Invoked="OnEditPathAccelerator" />
-            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindAccelerator" />
-            <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnFindAccelerator" />
-            <KeyboardAccelerator Key="T" Modifiers="Control" Invoked="OnNewTabAccelerator" />
-            <KeyboardAccelerator Key="W" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
-            <KeyboardAccelerator Key="F4" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
-            <KeyboardAccelerator Key="T" Modifiers="Control,Shift" Invoked="OnReopenTabAccelerator" />
-            <KeyboardAccelerator Key="Tab" Modifiers="Control" Invoked="OnNextTabAccelerator" />
-            <KeyboardAccelerator Key="Tab" Modifiers="Control,Shift" Invoked="OnPreviousTabAccelerator" />
-            <KeyboardAccelerator Key="Number1" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number2" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number3" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number4" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number5" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number6" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number7" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number8" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-            <KeyboardAccelerator Key="Number9" Modifiers="Control" Invoked="OnTabNumberAccelerator" />
-        </Grid.KeyboardAccelerators>
+        <!-- Keyboard commands: MainWindow::BuildCommands (keys can be changed in Settings > Shortcuts). -->
 
-        <!-- Title bar: logo, tabs, then an empty strip that drags the window.
-             Caption buttons (min/max/close) are drawn by Windows on top, right. -->
-        <Grid x:Name="TitleBar" Grid.Row="0" Padding="16,0,0,0" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
+        <!-- Top left: the Dora mark. It, and the empty strip after each top split's tabs, drag the
+             window. Caption buttons (min/max/close) are drawn by Windows on top, right. -->
+        <Grid x:Name="LogoArea" Grid.Row="0" Grid.Column="0" Background="Transparent" Padding="16,0,0,0">
             <!-- The Dora mark: a folder whose front panel is a D (design system, Logos). -->
-            <Viewbox Width="22" Height="22" VerticalAlignment="Center" AutomationProperties.Name="Dora">
+            <Viewbox Width="22" Height="22" HorizontalAlignment="Left" VerticalAlignment="Center" AutomationProperties.Name="Dora">
                 <Canvas Width="48" Height="48">
                     <Canvas.RenderTransform>
                         <TranslateTransform X="1" Y="-2" />
@@ -115,525 +451,117 @@
                           Data="F0 M 8.5 22 a 4 4 0 0 1 4 -4 h 13 a 12 12 0 0 1 0 24 h -13 a 4 4 0 0 1 -4 -4 Z M 15 25 v 10 h 10.5 a 5 5 0 0 0 0 -10 Z" />
                 </Canvas>
             </Viewbox>
-            <TabView x:Name="Tabs" Grid.Column="1" VerticalAlignment="Stretch" TabWidthMode="SizeToContent"
-                     CloseButtonOverlayMode="OnPointerOver" IsAddTabButtonVisible="True"
-                     CanReorderTabs="True" CanDragTabs="True" AllowDropTabs="True"
-                     AddTabButtonClick="OnAddTabClick" TabCloseRequested="OnTabCloseRequested"
-                     SelectionChanged="OnTabSelectionChanged" TabItemsChanged="OnTabItemsChanged">
-                <TabView.Resources>
-                    <!-- Quiet, text-only tabs (see the design canvas): no strip background, a soft pill when selected. -->
-                    <SolidColorBrush x:Key="TabViewBackground" Color="Transparent" />
-                    <SolidColorBrush x:Key="TabViewItemHeaderBackground" Color="Transparent" />
-                    <StaticResource x:Key="TabViewItemHeaderBackgroundSelected" ResourceKey="DoraActiveBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderBackgroundPointerOver" ResourceKey="DoraTabHoverBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderBackgroundPressed" ResourceKey="DoraTabHoverBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderForeground" ResourceKey="DoraMutedBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderForegroundPressed" ResourceKey="DoraTextBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderForegroundSelected" ResourceKey="DoraTextBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderCloseButtonForeground" ResourceKey="DoraMutedBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderCloseButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                    <StaticResource x:Key="TabViewItemHeaderCloseButtonBackgroundPointerOver" ResourceKey="DoraCloseHoverBrush" />
-                    <SolidColorBrush x:Key="TabViewItemSeparator" Color="Transparent" />
-                    <StaticResource x:Key="TabViewButtonForeground" ResourceKey="DoraMutedBrush" />
-                    <StaticResource x:Key="TabViewButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
-                    <StaticResource x:Key="TabViewButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                </TabView.Resources>
-                <TabView.TabStripFooter>
-                    <Grid x:Name="DragRegion" Background="Transparent" MinWidth="120" />
-                </TabView.TabStripFooter>
-            </TabView>
         </Grid>
 
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="220" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Sidebar. Lightweight styling keeps the buttons quiet. -->
-            <ScrollViewer Grid.Column="0" Padding="20,20,12,16">
-                <ScrollViewer.Resources>
-                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
-                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
-                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraTextBrush" />
-                </ScrollViewer.Resources>
-                <StackPanel Spacing="2">
-                    <StackPanel x:Name="PlacesPanel" Spacing="2" />
-                    <!-- Pinned folders: drop a folder on the header (or the hint) to pin it. -->
-                    <Grid x:Name="PinDropZone" Margin="0,20,0,0" Padding="10,4,0,6" CornerRadius="6" Background="Transparent"
-                          AllowDrop="True" DragOver="OnPinDragOver" DragLeave="OnPinDragLeave" Drop="OnPinDrop">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="PINNED" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
-                            <TextBlock x:Name="PinHint" Text="Drag a folder here to pin it" FontSize="12" TextWrapping="Wrap"
-                                       Foreground="{StaticResource DoraFaintBrush}" Opacity="0.7" />
-                        </StackPanel>
-                    </Grid>
-                    <StackPanel x:Name="PinnedPanel" Spacing="2" />
-                    <TextBlock Text="DRIVES" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}"
-                               Margin="10,20,0,8" />
-                    <StackPanel x:Name="DrivesPanel" Spacing="2" />
-                    <StackPanel x:Name="SystemPanel" Spacing="2" Margin="0,16,0,0" />
-                </StackPanel>
-            </ScrollViewer>
-
-            <!-- Content card -->
-            <Grid x:Name="Card" Grid.Column="1" Margin="0,0,8,8" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}">
-                <!-- Column 1 is the second pane (width 0 with one pane). -->
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="0" />
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.Resources>
-                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraPressedBrush" />
-                    <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedStrongBrush" />
-                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                    <SolidColorBrush x:Key="ButtonBackgroundDisabled" Color="Transparent" />
-                    <StaticResource x:Key="ButtonForegroundDisabled" ResourceKey="DoraDisabledBrush" />
-                </Grid.Resources>
-
-                <!-- Header: back/forward, path as heading -->
-                <Grid Grid.Row="0" Grid.ColumnSpan="2" Padding="24,20,24,12" ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                        <Button x:Name="BackButton" Style="{StaticResource DoraQuietButton}" Width="32" Padding="0"
-                                HorizontalContentAlignment="Center" Foreground="{StaticResource DoraTextBrush}"
-                                Click="OnBackClick" ToolTipService.ToolTip="Back (Alt+Left)">
-                            <FontIcon Glyph="&#xE76B;" FontSize="14" />
-                        </Button>
-                        <Button x:Name="ForwardButton" Style="{StaticResource DoraQuietButton}" Width="32" Padding="0"
-                                HorizontalContentAlignment="Center" Foreground="{StaticResource DoraTextBrush}"
-                                Click="OnForwardClick" ToolTipService.ToolTip="Forward (Alt+Right)">
-                            <FontIcon Glyph="&#xE76C;" FontSize="14" />
-                        </Button>
-                    </StackPanel>
-                    <!-- Path area: folder names navigate; a click anywhere else turns it into an editable path. -->
-                    <Grid x:Name="PathArea" Grid.Column="1" VerticalAlignment="Center" MinHeight="40" CornerRadius="8"
-                          Background="Transparent" Tapped="OnPathAreaTapped"
-                          PointerEntered="OnPathAreaPointerEntered" PointerExited="OnPathAreaPointerExited"
-                          ToolTipService.ToolTip="Click to type a path (Ctrl+L)">
-                        <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
-                        <!-- A path, or words like "d dev dora" (each word one folder deeper). -->
-                        <AutoSuggestBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
-                                        PreviewKeyDown="OnPathBoxKeyDown" LostFocus="OnPathBoxLostFocus"
-                                        TextChanged="OnPathTextChanged" QuerySubmitted="OnPathQuerySubmitted"
-                                        UpdateTextOnSelect="True" MaxSuggestionListHeight="360" CornerRadius="9"
-                                        PlaceholderText="A path, or words: d dev dora">
-                            <!-- Suggestions on the menu surface (design system: TextField, Menu). -->
-                            <AutoSuggestBox.Resources>
-                                <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-                                <Thickness x:Key="AutoSuggestListBorderThemeThickness">1</Thickness>
-                                <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
-                                <StaticResource x:Key="ListViewItemBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
-                                <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraOverlayHoverBrush" />
-                                <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraOverlayPressedBrush" />
-                                <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraOverlayPressedBrush" />
-                                <StaticResource x:Key="ListViewItemForeground" ResourceKey="DoraTextBrush" />
-                                <StaticResource x:Key="ListViewItemForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                                <StaticResource x:Key="ListViewItemForegroundSelected" ResourceKey="DoraTextBrush" />
-                                <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-                            </AutoSuggestBox.Resources>
-                        </AutoSuggestBox>
-                    </Grid>
-
-                    <!-- Search: filters this folder as you type; with "Subfolders" on, Enter searches below it. -->
-                    <Grid x:Name="SearchArea" Grid.Column="2" Width="300" Height="36" CornerRadius="10" Padding="11,0,3,0"
-                          ColumnSpacing="8" Background="{StaticResource DoraRaisedBrush}" VerticalAlignment="Center"
-                          BorderThickness="1" BorderBrush="{StaticResource DoraClearBrush}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Center" />
-                        <TextBox x:Name="FilterBox" Grid.Column="1" VerticalAlignment="Center" BorderThickness="0" Padding="0,5,0,5"
-                                 MinHeight="0" Background="Transparent" PlaceholderText="Search   Ctrl F"
-                                 TextChanged="OnFilterTextChanged" PreviewKeyDown="OnFilterKeyDown"
-                                 GotFocus="OnFilterGotFocus" LostFocus="OnFilterLostFocus">
-                            <!-- The box itself is see-through; the search area around it shows the focus edge. -->
-                            <TextBox.Resources>
-                                <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
-                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
-                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
-                                <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
-                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
-                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
-                            </TextBox.Resources>
-                        </TextBox>
-                        <!-- A chip (design system: Button): quiet when off, accent wash when on. -->
-                        <ToggleButton x:Name="SubfoldersToggle" Grid.Column="2" Height="28" Padding="8,0" CornerRadius="7"
-                                      FontSize="12" Content="Subfolders" Click="OnSubfoldersToggled"
-                                      FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0"
-                                      ToolTipService.ToolTip="Search this folder and everything below it (Enter)">
-                            <ToggleButton.Resources>
-                                <StaticResource x:Key="ToggleButtonBackground" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
-                                <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
-                                <StaticResource x:Key="ToggleButtonForeground" ResourceKey="DoraMutedBrush" />
-                                <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                                <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="DoraTextBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="DoraAccentFillBrush" />
-                                <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="DoraAccentFillStrongBrush" />
-                                <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="DoraAccentFillBrush" />
-                                <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="DoraAccentBrush" />
-                                <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="DoraAccentBrush" />
-                                <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="DoraAccentBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="DoraClearBrush" />
-                                <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="DoraClearBrush" />
-                            </ToggleButton.Resources>
-                        </ToggleButton>
-                    </Grid>
-
-                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <Button Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
-                                HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
-                                Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="New">
-                            <FontIcon Glyph="&#xE710;" FontSize="14" />
-                            <Button.Flyout>
-                                <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <MenuFlyoutItem Text="New folder" KeyboardAcceleratorTextOverride="Ctrl+Shift+N" Click="OnNewFolderClick">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                    <MenuFlyoutItem Text="New text document" Click="OnNewTextFileClick">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-                        <Button Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
-                                HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
-                                Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="View and more">
-                            <FontIcon Glyph="&#xE712;" FontSize="14" />
-                            <Button.Flyout>
-                                <MenuFlyout x:Name="ViewMenu" Placement="BottomEdgeAlignedRight">
-                                    <MenuFlyoutSubItem Text="View">
-                                        <RadioMenuFlyoutItem x:Name="ViewDetailsItem" Text="Details" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+6" Click="OnViewModeClick" Tag="0" />
-                                        <RadioMenuFlyoutItem x:Name="ViewSmallItem" Text="Small icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+4" Click="OnViewModeClick" Tag="1" />
-                                        <RadioMenuFlyoutItem x:Name="ViewMediumItem" Text="Medium icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
-                                        <RadioMenuFlyoutItem x:Name="ViewLargeItem" Text="Large icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+2" Click="OnViewModeClick" Tag="3" />
-                                    </MenuFlyoutSubItem>
-                                    <ToggleMenuFlyoutItem x:Name="TwoPanesItem" Text="Two panes" KeyboardAcceleratorTextOverride="F6" Click="OnTwoPanesClick" />
-                                    <MenuFlyoutSubItem Text="Sort by">
-                                        <MenuFlyoutItem Text="Name" Click="OnSortMenuClick" Tag="0" />
-                                        <MenuFlyoutItem Text="Date modified" Click="OnSortMenuClick" Tag="1" />
-                                        <MenuFlyoutItem Text="Type" Click="OnSortMenuClick" Tag="3" />
-                                        <MenuFlyoutItem Text="Size" Click="OnSortMenuClick" Tag="2" />
-                                        <MenuFlyoutItem Text="Date created" Click="OnSortMenuClick" Tag="4" />
-                                    </MenuFlyoutSubItem>
-                                    <MenuFlyoutSeparator />
-                                    <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
-                                    <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
-                                    <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
-                                    <MenuFlyoutSeparator />
-                                    <MenuFlyoutItem Text="Settings" KeyboardAcceleratorTextOverride="Ctrl+," Click="OnSettingsClick">
-                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
-                                    </MenuFlyoutItem>
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
+        <!-- Sidebar. Lightweight styling keeps the buttons quiet. It acts on the active split. -->
+        <ScrollViewer Grid.Row="1" Grid.Column="0" Padding="20,20,12,16">
+            <ScrollViewer.Resources>
+                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
+                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
+                <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+            </ScrollViewer.Resources>
+            <StackPanel Spacing="2">
+                <StackPanel x:Name="PlacesPanel" Spacing="2" />
+                <!-- Pinned folders: drop a folder on the header (or the hint) to pin it. -->
+                <Grid x:Name="PinDropZone" Margin="0,20,0,0" Padding="10,4,0,6" CornerRadius="6" Background="Transparent"
+                      AllowDrop="True" DragOver="OnPinDragOver" DragLeave="OnPinDragLeave" Drop="OnPinDrop">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="PINNED" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
+                        <TextBlock x:Name="PinHint" Text="Drag a folder here to pin it" FontSize="12" TextWrapping="Wrap"
+                                   Foreground="{StaticResource DoraFaintBrush}" Opacity="0.7" />
                     </StackPanel>
                 </Grid>
+                <StackPanel x:Name="PinnedPanel" Spacing="2" />
+                <TextBlock Text="DRIVES" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}"
+                           Margin="10,20,0,8" />
+                <StackPanel x:Name="DrivesPanel" Spacing="2" />
+                <StackPanel x:Name="SystemPanel" Spacing="2" Margin="0,16,0,0" />
+            </StackPanel>
+        </ScrollViewer>
 
-                <!-- Column labels (click to sort) -->
-                <!-- Columns: Name, Modified, Created, Type, Extension, Attributes, Size. Optional ones
-                     are set to width 0 and collapsed (ApplyColumns); each carries its own 16 px gap.
-                     Right-click here to choose columns. -->
-                <Grid x:Name="ColumnHeader" Grid.Row="1" Padding="50,4,30,8" Background="Transparent">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="166" />
-                        <ColumnDefinition Width="0" />
-                        <ColumnDefinition Width="0" />
-                        <ColumnDefinition Width="0" />
-                        <ColumnDefinition Width="0" />
-                        <ColumnDefinition Width="112" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.Resources>
-                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="Transparent" />
-                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="Transparent" />
-                    </Grid.Resources>
-                    <Button x:Name="NameHeader" Grid.Column="0" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Click="OnNameHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Name" FontSize="12" />
-                            <FontIcon x:Name="NameArrow" FontSize="10" Glyph="&#xE70E;" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Margin="16,0,0,0" Click="OnModifiedHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock x:Name="ModifiedHeaderText" Text="Modified" FontSize="12" />
-                            <FontIcon x:Name="ModifiedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="CreatedHeader" Grid.Column="2" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnCreatedHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Created" FontSize="12" />
-                            <FontIcon x:Name="CreatedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="TypeHeader" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnTypeHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Type" FontSize="12" />
-                            <FontIcon x:Name="TypeArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="ExtensionHeader" Grid.Column="4" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnTypeHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Ext" FontSize="12" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="AttributesHeader" Grid.Column="5" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnAttributesHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Attr" FontSize="12" />
-                            <FontIcon x:Name="AttributesArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="SizeHeader" Grid.Column="6" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            HorizontalAlignment="Right" HorizontalContentAlignment="Right" Click="OnSizeHeaderClick">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="Size" FontSize="12" />
-                            <FontIcon x:Name="SizeArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
+        <!-- The splits: built in code from the layout (MainWindow::RebuildLayout). -->
+        <Grid x:Name="SplitHost" Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" Margin="0,0,8,8" />
 
-                <!-- The file list -->
-                <ListView x:Name="FileList" Grid.Row="2" KeyboardAcceleratorPlacementMode="Hidden" Padding="12,0,12,4" SelectionMode="Extended"
-                          IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped"
-                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
-                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop"
-                          ContainerContentChanging="OnContainerContentChanging">
-                    <ListView.KeyboardAccelerators>
-                        <!-- On the list only, so they never fire while typing a path. -->
-                        <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnCopyAccelerator" />
-                        <KeyboardAccelerator Key="X" Modifiers="Control" Invoked="OnCutAccelerator" />
-                        <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnPasteAccelerator" />
-                        <KeyboardAccelerator Key="Delete" Invoked="OnDeleteAccelerator" />
-                        <KeyboardAccelerator Key="Delete" Modifiers="Shift" Invoked="OnDeleteAccelerator" />
-                        <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="OnCopyPathAccelerator" />
-                        <KeyboardAccelerator Key="Enter" Modifiers="Menu" Invoked="OnPropertiesAccelerator" />
-                        <KeyboardAccelerator Key="N" Modifiers="Control,Shift" Invoked="OnNewFolderAccelerator" />
-                        <KeyboardAccelerator Key="F2" Invoked="OnRenameAccelerator" />
-                    </ListView.KeyboardAccelerators>
-                    <ListView.Resources>
-                        <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraHoverBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraSelectionBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraSelectionHoverBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraSelectionHoverBrush" />
-                        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-                    </ListView.Resources>
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                            <Setter Property="MinHeight" Value="34" />
-                            <Setter Property="Height" Value="34" />
-                            <Setter Property="Padding" Value="8,0,18,0" />
-                            <!-- No system focus rectangle; the template draws a quiet outline only for the
-                                 keyboard cursor on an unselected row (see UpdateFocusVisual). -->
-                            <Setter Property="UseSystemFocusVisuals" Value="False" />
-                            <!-- Template fills the whole row, so the cursor outline is full height. -->
-                            <Setter Property="VerticalContentAlignment" Value="Stretch" />
-                            <Setter Property="Margin" Value="0" />
-                            <Setter Property="CornerRadius" Value="9" />
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
-                    <ListView.ItemTemplate>
-                        <DataTemplate x:DataType="local:FileItem">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="166" />
-                                    <ColumnDefinition Width="0" />
-                                    <ColumnDefinition Width="0" />
-                                    <ColumnDefinition Width="0" />
-                                    <ColumnDefinition Width="0" />
-                                    <ColumnDefinition Width="112" />
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.ColumnSpan="7" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
-                                        BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
-                                <Grid ColumnSpacing="10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="20" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <!-- Checkmark: only on rows of a multi-selection. Click it to drop that row. -->
-                                    <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick"
-                                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
-                                            IsTabStop="False" AutomationProperties.Name="Remove from selection">
-                                        <Button.OpacityTransition>
-                                            <ScalarTransition Duration="0:0:0.15" />
-                                        </Button.OpacityTransition>
-                                        <Border Width="16" Height="16" CornerRadius="5" Background="{StaticResource DoraAccentBrush}">
-                                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
-                                        </Border>
-                                    </Button>
-                                    <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
-                                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}"
-                                                  Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
-                                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
-                                    </Grid>
-                                    <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                               Foreground="{StaticResource DoraTextBrush}">
-                                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind SyncGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
-                                    </TextBlock>
-                                </Grid>
-                                <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
-                                           Foreground="{StaticResource DoraFaintBrush}" />
-                                <TextBlock Grid.Column="2" Text="{x:Bind Created}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
-                                           Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
-                                <TextBlock Grid.Column="3" Text="{x:Bind TypeName}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
-                                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
-                                <TextBlock Grid.Column="4" Text="{x:Bind ExtensionText}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
-                                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
-                                <TextBlock Grid.Column="5" Text="{x:Bind Attributes}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
-                                           FontFamily="Consolas" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
-                                <TextBlock Grid.Column="6" Text="{x:Bind Size}" FontSize="12" VerticalAlignment="Center"
-                                           HorizontalAlignment="Right" Foreground="{StaticResource DoraFaintBrush}" />
-                            </Grid>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+        <!-- The menus behind each split's + and ... buttons (one set, shown at the clicked button). -->
+        <Button x:Name="MenuHost" Visibility="Collapsed">
+            <Button.Flyout>
+                <MenuFlyout x:Name="ViewMenu" Placement="BottomEdgeAlignedRight">
+                    <MenuFlyoutSubItem Text="View">
+                        <RadioMenuFlyoutItem x:Name="ViewDetailsItem" Text="Details" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+6" Click="OnViewModeClick" Tag="0" />
+                        <RadioMenuFlyoutItem x:Name="ViewSmallItem" Text="Small icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+4" Click="OnViewModeClick" Tag="1" />
+                        <RadioMenuFlyoutItem x:Name="ViewMediumItem" Text="Medium icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
+                        <RadioMenuFlyoutItem x:Name="ViewLargeItem" Text="Large icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+2" Click="OnViewModeClick" Tag="3" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem x:Name="SplitMenu" Text="Split">
+                        <MenuFlyoutItem x:Name="SplitRightItem" Text="Split right" Click="OnSplitRightClick" />
+                        <MenuFlyoutItem x:Name="SplitDownItem" Text="Split down" Click="OnSplitDownClick" />
+                        <MenuFlyoutItem x:Name="NextSplitItem" Text="Next split" Click="OnNextSplitClick" />
+                        <MenuFlyoutItem x:Name="CloseSplitItem" Text="Close split" Click="OnCloseSplitClick" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="Sort by">
+                        <MenuFlyoutItem Text="Name" Click="OnSortMenuClick" Tag="0" />
+                        <MenuFlyoutItem Text="Date modified" Click="OnSortMenuClick" Tag="1" />
+                        <MenuFlyoutItem Text="Type" Click="OnSortMenuClick" Tag="3" />
+                        <MenuFlyoutItem Text="Size" Click="OnSortMenuClick" Tag="2" />
+                        <MenuFlyoutItem Text="Date created" Click="OnSortMenuClick" Tag="4" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
+                    <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
+                    <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem x:Name="SettingsItem" Text="Settings" Click="OnSettingsClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" Foreground="{StaticResource DoraMutedBrush}" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </Button.Flyout>
+        </Button>
+        <Button x:Name="NewMenuHost" Visibility="Collapsed">
+            <Button.Flyout>
+                <MenuFlyout x:Name="NewMenu" Placement="BottomEdgeAlignedRight">
+                    <MenuFlyoutItem x:Name="NewFolderItem" Text="New folder" Click="OnNewFolderClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" Foreground="{StaticResource DoraMutedBrush}" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="New text document" Click="OnNewTextFileClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" Foreground="{StaticResource DoraMutedBrush}" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </Button.Flyout>
+        </Button>
 
-                <!-- Second pane (two panes side by side; F6 switches). Same behaviour as the first;
-                     templates and styles are set in code (ApplyView). -->
-                <ListView x:Name="FileList2" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" KeyboardAcceleratorPlacementMode="Hidden"
-                          Padding="12,0,12,4" SelectionMode="Extended" IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped"
-                          SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
-                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop"
-                          ContainerContentChanging="OnContainerContentChanging">
-                    <ListView.KeyboardAccelerators>
-                        <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnCopyAccelerator" />
-                        <KeyboardAccelerator Key="X" Modifiers="Control" Invoked="OnCutAccelerator" />
-                        <KeyboardAccelerator Key="V" Modifiers="Control" Invoked="OnPasteAccelerator" />
-                        <KeyboardAccelerator Key="Delete" Invoked="OnDeleteAccelerator" />
-                        <KeyboardAccelerator Key="Delete" Modifiers="Shift" Invoked="OnDeleteAccelerator" />
-                        <KeyboardAccelerator Key="C" Modifiers="Control,Shift" Invoked="OnCopyPathAccelerator" />
-                        <KeyboardAccelerator Key="Enter" Modifiers="Menu" Invoked="OnPropertiesAccelerator" />
-                        <KeyboardAccelerator Key="N" Modifiers="Control,Shift" Invoked="OnNewFolderAccelerator" />
-                        <KeyboardAccelerator Key="F2" Invoked="OnRenameAccelerator" />
-                    </ListView.KeyboardAccelerators>
-                    <ListView.Resources>
-                        <StaticResource x:Key="ListViewItemBackgroundPointerOver" ResourceKey="DoraHoverBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelected" ResourceKey="DoraSelectionBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelectedPointerOver" ResourceKey="DoraSelectionHoverBrush" />
-                        <StaticResource x:Key="ListViewItemBackgroundSelectedPressed" ResourceKey="DoraSelectionHoverBrush" />
-                        <x:Boolean x:Key="ListViewItemSelectionIndicatorVisualEnabled">False</x:Boolean>
-                    </ListView.Resources>
-                </ListView>
-
-                <!-- Two panes: a line between them, the other pane's folder name where the active
-                     pane has its column labels, its message, and its outline while files are
-                     dragged onto it. -->
-                <Border x:Name="PaneDivider" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Width="1" HorizontalAlignment="Left"
-                        Margin="0,6,0,6" Background="{StaticResource DoraDividerBrush}" Opacity="0.5" Visibility="Collapsed" />
-                <TextBlock x:Name="OtherPaneLabel" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="30,4,30,8"
-                           FontSize="12" Foreground="{StaticResource DoraFaintBrush}" TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center" ToolTipService.ToolTip="F6 switches panes" />
-                <TextBlock x:Name="OtherMessage" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Center"
-                           VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
-                           MaxWidth="320" TextAlignment="Center" IsHitTestVisible="False" />
-                <Border x:Name="OtherDropOutline" Grid.Row="2" Grid.Column="1" Visibility="Collapsed" Margin="6,2,6,4"
-                        CornerRadius="10" BorderThickness="1.5" BorderBrush="{StaticResource DoraAccentBrush}"
-                        Background="{StaticResource DoraAccentFillBrush}" IsHitTestVisible="False" />
-
-                <!-- The drag image (icon + name, a stack with a count for several items). Kept off-screen
-                     and rendered to a bitmap for the drag; see PrepareDragAsync. -->
-                <Canvas Grid.Row="2" IsHitTestVisible="False">
-                    <Grid x:Name="DragGhost" Canvas.Left="-4000" Canvas.Top="0" Padding="4">
-                        <Border x:Name="GhostBack2" Margin="10,10,0,0" CornerRadius="10" Background="{StaticResource DoraGhost1Brush}"
-                                BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
-                        <Border x:Name="GhostBack1" Margin="5,5,5,5" CornerRadius="10" Background="{StaticResource DoraGhost2Brush}"
-                                BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
-                        <Border Margin="0,0,10,10" CornerRadius="10" Background="{StaticResource DoraGhost3Brush}" BorderBrush="{StaticResource DoraGhostBorderStrongBrush}"
-                                BorderThickness="1" Padding="10,7">
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <Grid Width="20" Height="20" VerticalAlignment="Center">
-                                    <FontIcon x:Name="GhostGlyph" FontSize="18" Foreground="{StaticResource DoraMutedBrush}" />
-                                    <Image x:Name="GhostIcon" Width="20" Height="20" />
-                                </Grid>
-                                <TextBlock x:Name="GhostName" MaxWidth="240" TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center" Foreground="{StaticResource DoraTextBrush}" />
-                                <Border x:Name="GhostCount" MinWidth="20" Height="20" Padding="6,0" CornerRadius="10"
-                                        Background="{StaticResource DoraAccentBrush}" VerticalAlignment="Center">
-                                    <TextBlock x:Name="GhostCountText" FontSize="11" FontWeight="SemiBold"
-                                               Foreground="{StaticResource DoraSurfaceBrush}"
-                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                            </StackPanel>
+        <!-- The drag image (icon + name, a stack with a count for several items). Kept off-screen
+             and rendered to a bitmap for the drag; see PrepareDragAsync. -->
+        <Canvas Grid.Row="1" Grid.Column="1" IsHitTestVisible="False">
+            <Grid x:Name="DragGhost" Canvas.Left="-4000" Canvas.Top="0" Padding="4">
+                <Border x:Name="GhostBack2" Margin="10,10,0,0" CornerRadius="10" Background="{StaticResource DoraGhost1Brush}"
+                        BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
+                <Border x:Name="GhostBack1" Margin="5,5,5,5" CornerRadius="10" Background="{StaticResource DoraGhost2Brush}"
+                        BorderBrush="{StaticResource DoraGhostBorderBrush}" BorderThickness="1" />
+                <Border Margin="0,0,10,10" CornerRadius="10" Background="{StaticResource DoraGhost3Brush}" BorderBrush="{StaticResource DoraGhostBorderStrongBrush}"
+                        BorderThickness="1" Padding="10,7">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Grid Width="20" Height="20" VerticalAlignment="Center">
+                            <FontIcon x:Name="GhostGlyph" FontSize="18" Foreground="{StaticResource DoraMutedBrush}" />
+                            <Image x:Name="GhostIcon" Width="20" Height="20" />
+                        </Grid>
+                        <TextBlock x:Name="GhostName" MaxWidth="240" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" Foreground="{StaticResource DoraTextBrush}" />
+                        <Border x:Name="GhostCount" MinWidth="20" Height="20" Padding="6,0" CornerRadius="10"
+                                Background="{StaticResource DoraAccentBrush}" VerticalAlignment="Center">
+                            <TextBlock x:Name="GhostCountText" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{StaticResource DoraSurfaceBrush}"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
-                        <!-- Shown on the "copy" variant of the drag image. -->
-                        <Border x:Name="GhostCopyBadge" Visibility="Collapsed" Width="18" Height="18" CornerRadius="9"
-                                HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"
-                                Background="{StaticResource DoraAccentBrush}" BorderBrush="{StaticResource DoraSurfaceBrush}" BorderThickness="2">
-                            <FontIcon Glyph="&#xE710;" FontSize="9" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
-                        </Border>
-                    </Grid>
-                </Canvas>
-
-                <!-- Drag-selection rectangle, drawn over the list -->
-                <Canvas x:Name="MarqueeLayer" Grid.Row="2">
-                    <!-- Drop target while dragging files over the list: a folder row, or the whole list. -->
-                    <Rectangle x:Name="DropHighlight" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
-                               Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillBrush}" />
-                    <!-- Inline rename: placed over the row being renamed. -->
-                    <TextBox x:Name="RenameBox" Visibility="Collapsed" Height="30" MinHeight="0" Padding="8,4" FontSize="14"
-                             IsHitTestVisible="True" KeyDown="OnRenameKeyDown" LostFocus="OnRenameLostFocus" />
-                    <Rectangle x:Name="Marquee" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="4" RadiusY="4" StrokeThickness="1"
-                               Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillStrongBrush}" />
-                </Canvas>
-
-                <!-- Holds keyboard focus while the list is empty (an empty ListView cannot), so keys like
-                     Backspace / Left still work there. -->
-                <ContentControl x:Name="FocusSink" Grid.Row="2" Width="0" Height="0" IsTabStop="True"
-                                UseSystemFocusVisuals="False" AutomationProperties.Name="Empty folder" />
-
-                <!-- Shown when a folder takes a while and nothing has arrived yet -->
-                <StackPanel x:Name="LoadingPanel" Grid.Row="2" Visibility="Collapsed" Spacing="12"
-                            HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <ProgressRing IsActive="True" Width="28" Height="28" Foreground="{StaticResource DoraAccentBrush}" />
-                    <TextBlock x:Name="LoadingText" Text="Loading…" Foreground="{StaticResource DoraMutedBrush}" HorizontalAlignment="Center" />
-                </StackPanel>
-
-                <!-- Empty / error message -->
-                <TextBlock x:Name="ListMessage" Grid.Row="2" Visibility="Collapsed" HorizontalAlignment="Center"
-                           VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
-                           MaxWidth="420" TextAlignment="Center" />
-
-                <!-- Footer: counts, selection, timings -->
-                <Grid Grid.Row="3" Grid.ColumnSpan="2" Padding="30,10,30,14" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
-                      CornerRadius="0,0,14,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="CountText" FontSize="12" Foreground="{StaticResource DoraFaintBrush}" />
-                    <TextBlock x:Name="SelectionText" Grid.Column="1" FontSize="12" Foreground="{StaticResource DoraTextBrush}" />
-                    <TextBlock x:Name="TimingText" Grid.Column="2" FontSize="12" Foreground="{StaticResource DoraFaintBrush}" />
-                </Grid>
+                    </StackPanel>
+                </Border>
+                <!-- Shown on the "copy" variant of the drag image. -->
+                <Border x:Name="GhostCopyBadge" Visibility="Collapsed" Width="18" Height="18" CornerRadius="9"
+                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-2,-2,0,0"
+                        Background="{StaticResource DoraAccentBrush}" BorderBrush="{StaticResource DoraSurfaceBrush}" BorderThickness="2">
+                    <FontIcon Glyph="&#xE710;" FontSize="9" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
+                </Border>
             </Grid>
-        </Grid>
+        </Canvas>
     </Grid>
 </Window>

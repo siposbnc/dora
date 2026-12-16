@@ -81,6 +81,17 @@ namespace dora::core
             out += tab.path;
             out += L"\n";
         }
+        // Splits (newer lines; older versions ignore them and open every tab in one split).
+        if (!session.layout.empty())
+        {
+            out += L"layout\t" + session.layout + L"\n";
+            out += L"panes";
+            for (const auto& tab : session.tabs) out += L"\t" + std::to_wstring(tab.pane);
+            out += L"\n";
+            out += L"panetabs";
+            for (auto index : session.pane_tabs) out += L"\t" + std::to_wstring(index);
+            out += L"\n";
+        }
         return out;
     }
 
@@ -90,6 +101,19 @@ namespace dora::core
 
         Session session;
         std::size_t active = 0;
+        std::vector<std::uint32_t> panes;
+        auto numbers = [](std::wstring_view rest) {
+            std::vector<std::size_t> out;
+            while (!rest.empty())
+            {
+                const auto tab = rest.find(L'\t');
+                const auto part = rest.substr(0, tab);
+                if (!part.empty()) out.push_back(static_cast<std::size_t>(std::wcstoull(std::wstring{ part }.c_str(), nullptr, 10)));
+                if (tab == std::wstring_view::npos) break;
+                rest.remove_prefix(tab + 1);
+            }
+            return out;
+        };
         while (!text.empty())
         {
             auto end = text.find(L'\n');
@@ -97,6 +121,21 @@ namespace dora::core
             text.remove_prefix(end == std::wstring_view::npos ? text.size() : end + 1);
             if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
 
+            if (line.starts_with(L"layout\t"))
+            {
+                session.layout.assign(line.substr(7));
+                continue;
+            }
+            if (line.starts_with(L"panes\t"))
+            {
+                for (auto n : numbers(line.substr(6))) panes.push_back(static_cast<std::uint32_t>(n));
+                continue;
+            }
+            if (line.starts_with(L"panetabs\t"))
+            {
+                session.pane_tabs = numbers(line.substr(9));
+                continue;
+            }
             const auto parts = split(line, L'\t', 4);
             if (parts[0] == L"active" && parts.size() >= 2)
             {
@@ -112,6 +151,16 @@ namespace dora::core
             }
         }
         session.active = session.tabs.empty() ? 0 : std::min(active, session.tabs.size() - 1);
+        if (!session.layout.empty() && panes.size() == session.tabs.size())
+        {
+            for (std::size_t i = 0; i < panes.size(); ++i) session.tabs[i].pane = panes[i];
+            std::erase_if(session.pane_tabs, [&](std::size_t i) { return i >= session.tabs.size(); });
+        }
+        else
+        {
+            session.layout.clear(); // incomplete split information: everything in one split
+            session.pane_tabs.clear();
+        }
         return session;
     }
 

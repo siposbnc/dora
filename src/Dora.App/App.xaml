@@ -50,6 +50,9 @@
             <SolidColorBrush x:Key="DoraCloseHoverBrush" Color="#2A2A31" />
             <SolidColorBrush x:Key="DoraWarnBrush" Color="#F2A65A" />
             <SolidColorBrush x:Key="DoraSmokeBrush" Color="#73000000" />
+            <SolidColorBrush x:Key="DoraSplitOutlineBrush" Color="#739D8CFF" />
+            <!-- Row checkmarks; each split overrides it (violet in the active one, grey elsewhere). -->
+            <StaticResource x:Key="DoraPaneCheckBrush" ResourceKey="DoraAccentBrush" />
             <!-- The mark's two violets are the same in both themes (not in the palette table). -->
             <SolidColorBrush x:Key="DoraMarkBackBrush" Color="#5B47D6" />
             <SolidColorBrush x:Key="DoraMarkFrontBrush" Color="#9D8CFF" />

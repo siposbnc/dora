@@ -6,13 +6,16 @@
 #include "Places.h"
 
 #include "dora/core/session.h"
+#include "dora/core/keymap.h"
 #include "dora/core/sort.h"
+#include "dora/core/split_layout.h"
 #include "dora/core/watcher.h"
 
 #include <array>
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <optional>
 #include <deque>
 
 namespace winrt::Dora::implementation
@@ -22,6 +25,7 @@ namespace winrt::Dora::implementation
     struct TabState
     {
         std::uint64_t id = 0;
+        std::uint32_t pane = 0;               // the split it belongs to (Pane::id)
         std::wstring path;
         std::vector<std::wstring> back;
         std::vector<std::wstring> forward;
@@ -73,6 +77,73 @@ namespace winrt::Dora::implementation
         ::dora::core::SortOrder sort{};
     };
 
+
+    // The named parts of one split, made from PaneTemplate (MainWindow.xaml). One list of
+    // (type, name): it declares the members, finds them in a new split and gives MainWindow an
+    // accessor of the same name that returns the active split's part, so code written for one
+    // list (FileList(), PathBox()...) acts on whichever split is active.
+#define DORA_PANE_PARTS(X)                                                   \
+    X(Microsoft::UI::Xaml::Controls::TabView, Tabs)                          \
+    X(Microsoft::UI::Xaml::Controls::Grid, DragRegion)                       \
+    X(Microsoft::UI::Xaml::Controls::Grid, Card)                             \
+    X(Microsoft::UI::Xaml::Controls::Grid, HeaderRow)                        \
+    X(Microsoft::UI::Xaml::Controls::Button, BackButton)                     \
+    X(Microsoft::UI::Xaml::Controls::Button, ForwardButton)                  \
+    X(Microsoft::UI::Xaml::Controls::Grid, PathArea)                         \
+    X(Microsoft::UI::Xaml::Controls::StackPanel, Breadcrumb)                 \
+    X(Microsoft::UI::Xaml::Controls::AutoSuggestBox, PathBox)                \
+    X(Microsoft::UI::Xaml::Controls::Grid, SearchArea)                       \
+    X(Microsoft::UI::Xaml::Controls::TextBox, FilterBox)                     \
+    X(Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, SubfoldersToggle) \
+    X(Microsoft::UI::Xaml::Controls::Button, NewButton)                      \
+    X(Microsoft::UI::Xaml::Controls::Button, MoreButton)                     \
+    X(Microsoft::UI::Xaml::Controls::Grid, ColumnHeader)                     \
+    X(Microsoft::UI::Xaml::Controls::Button, NameHeader)                     \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, NameArrow)                    \
+    X(Microsoft::UI::Xaml::Controls::Button, ModifiedHeader)                 \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, ModifiedHeaderText)          \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, ModifiedArrow)                \
+    X(Microsoft::UI::Xaml::Controls::Button, CreatedHeader)                  \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, CreatedArrow)                 \
+    X(Microsoft::UI::Xaml::Controls::Button, TypeHeader)                     \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, TypeArrow)                    \
+    X(Microsoft::UI::Xaml::Controls::Button, ExtensionHeader)                \
+    X(Microsoft::UI::Xaml::Controls::Button, AttributesHeader)               \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, AttributesArrow)              \
+    X(Microsoft::UI::Xaml::Controls::Button, SizeHeader)                     \
+    X(Microsoft::UI::Xaml::Controls::FontIcon, SizeArrow)                    \
+    X(Microsoft::UI::Xaml::Controls::ListView, FileList)                     \
+    X(Microsoft::UI::Xaml::Controls::Canvas, MarqueeLayer)                   \
+    X(Microsoft::UI::Xaml::Shapes::Rectangle, DropHighlight)                 \
+    X(Microsoft::UI::Xaml::Controls::TextBox, RenameBox)                     \
+    X(Microsoft::UI::Xaml::Shapes::Rectangle, Marquee)                       \
+    X(Microsoft::UI::Xaml::Controls::ContentControl, FocusSink)              \
+    X(Microsoft::UI::Xaml::Controls::StackPanel, LoadingPanel)               \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, LoadingText)                 \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, ListMessage)                 \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, CountText)                   \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, SelectionText)               \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                  \
+    X(Microsoft::UI::Xaml::Controls::Border, SplitZone)                      \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, SplitZoneText)
+
+    struct Pane
+    {
+        std::uint32_t id = 0;
+        Microsoft::UI::Xaml::Controls::Grid root{ nullptr };
+        Microsoft::UI::Xaml::Controls::Panel holder{ nullptr }; // the layout grid it sits in
+#define DORA_PANE_MEMBER(type, name) type name{ nullptr };
+        DORA_PANE_PARTS(DORA_PANE_MEMBER)
+#undef DORA_PANE_MEMBER
+        com_ptr<::dora::app::FileListSource> source;   // the rows this split shows
+        std::shared_ptr<TabState> tab;                  // the tab this split shows
+        Microsoft::UI::Xaml::Controls::ScrollViewer scroller{ nullptr };
+        // Active vs. other splits: recoloured by UpdatePaneLooks.
+        Microsoft::UI::Xaml::Media::SolidColorBrush tabBack, tabFore, selection, selectionHover, check, heading;
+        bool narrow = false; // too narrow for the optional columns and the wide search box
+        bool veryNarrow = false;
+    };
+
     struct MainWindow : MainWindowT<MainWindow>
     {
         MainWindow();
@@ -113,7 +184,10 @@ namespace winrt::Dora::implementation
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSortMenuClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-        void OnTwoPanesClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSplitRightClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnSplitDownClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnNextSplitClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCloseSplitClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSettingsClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -163,11 +237,30 @@ namespace winrt::Dora::implementation
     public:
         void ShowRestored();      // after Activate: maximize if Dora was closed maximized
     private:
+        // Keyboard commands (BuildCommands); keys from m_keymap (Settings > Shortcuts).
+        struct Command
+        {
+            std::wstring id;
+            std::wstring label;
+            std::wstring group;
+            bool in_list = false; // only while a file list has the keyboard
+            std::function<void()> run;
+        };
+        void BuildCommands();
+        Command const* FindCommand(std::wstring_view id) const;
+        void OnWindowKeyDown(IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args);
+        void ForwardOrMenu();
+        std::wstring ChordText(::dora::core::KeyChord chord) const;
+        std::wstring KeysText(wchar_t const* id) const;
+        void ApplyKeyTexts();
+        void ApplyKeyTexts(Pane& pane);
+        std::vector<Command> m_commands;
+        ::dora::core::Keymap m_keymap;
         void BuildPlaces();
         fire_and_forget LoadDrivesAsync();
 
         // Tabs
-        TabPtr AddTab(std::wstring path, ::dora::core::SortOrder sort, bool select, std::int32_t insert_at = -1);
+        TabPtr AddTab(std::wstring path, ::dora::core::SortOrder sort, bool select, std::int32_t insert_at = -1, std::int32_t pane = -1);
         void CloseTab(TabPtr const& tab);
         void CloseOtherTabs(TabPtr const& keep, bool only_to_the_right);
         void DuplicateTab(TabPtr const& tab);
@@ -258,16 +351,58 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
-        Microsoft::UI::Xaml::Controls::ListView List(); // the active pane's list
-        void ArrangePanes();
-        void RefreshOtherPane();
-        void SwitchPane(std::int32_t pane);
-        void EnableTwoPanes();
-        void DisableTwoPanes();
-        void SaveDual();
-        void ReleasePaneOf(TabPtr const& tab);
-        bool IsOtherList(IInspectable const& sender);
-        void OtherPaneDragOver(Microsoft::UI::Xaml::DragEventArgs const& args);
+        Microsoft::UI::Xaml::Controls::ListView List(); // the active split's list
+
+        // Splits (panes). The active one is what the header, sidebar, keys and menus act on.
+        Pane& P() { return *m_panes.at(m_pane); }
+#define DORA_PANE_ACCESSOR(type, name) type name() { return P().name; }
+        DORA_PANE_PARTS(DORA_PANE_ACCESSOR)
+#undef DORA_PANE_ACCESSOR
+        Pane& CreatePane(std::uint32_t id);
+        Pane* PaneById(std::uint32_t id);
+        Pane* PaneOfElement(IInspectable const& element);  // the split an element is in
+        Pane* PaneShowing(TabState const& tab);             // the split showing this tab, if any
+        void RebuildLayout();
+        Microsoft::UI::Xaml::UIElement BuildLayoutNode(::dora::core::SplitNode& node);
+        void SwitchPane(std::uint32_t id, bool focus = true);
+        void EnsureActivePane(IInspectable const& sender);
+        void SplitActive(::dora::core::SplitSide side, TabPtr moving = nullptr);
+        void ClosePane(std::uint32_t id, bool keep_tabs);
+        void MoveTabToPane(TabPtr const& tab, std::uint32_t pane, std::int32_t index = -1);
+        void ShowTabInPane(Pane& pane, TabPtr const& tab);
+        void NextSplit();
+        void UpdatePaneLooks();
+        void UpdatePaneWidth(Pane& pane);
+        void UpdateSearchWidth(Pane& pane);
+        void UpdateCaptionRegions();
+        void RefreshPane(Pane& pane);
+        // Runs f with `pane` standing in for the active split (no focus or title changes), so the
+        // single-list code (UpdateCounts, PublishSnapshot...) updates a split that is not active.
+        template <typename F>
+        void WithPane(Pane& pane, F&& f)
+        {
+            if (pane.id == m_pane)
+            {
+                f();
+                return;
+            }
+            const auto saved_pane = m_pane;
+            auto saved_active = m_active;
+            auto saved_source = m_source;
+            m_pane = pane.id;
+            m_active = pane.tab;
+            m_source = pane.source;
+            ++m_scoped;
+            f();
+            --m_scoped;
+            m_pane = saved_pane;
+            m_active = std::move(saved_active);
+            m_source = std::move(saved_source);
+        }
+        // Dragging a tab: onto another split's tab strip (move it there) or a split's card (a new split).
+        void OnPaneDragOver(Pane& pane, Microsoft::UI::Xaml::DragEventArgs const& args);
+        void OnPaneDrop(Pane& pane, Microsoft::UI::Xaml::DragEventArgs const& args);
+        std::optional<::dora::core::SplitSide> SplitSideAt(Pane& pane, Windows::Foundation::Point point);
         ::dora::app::EntrySnapshot FilteredEntries(TabState& tab);
         bool TypingInBox();
         bool InPlace() const;
@@ -355,7 +490,6 @@ namespace winrt::Dora::implementation
         std::vector<std::pair<std::int32_t, std::int32_t>> m_marqueeBase; // selection before the drag (Ctrl)
         std::pair<std::int32_t, std::int32_t> m_marqueeRange{ -1, -1 };
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_autoScroll{ nullptr };
-        Microsoft::UI::Xaml::Controls::ScrollViewer m_scroller{ nullptr };
 
         // Press-and-hold on a row turns the next move into a file drag; a quick move selects.
         std::int32_t m_pressIndex = -1;
@@ -377,12 +511,14 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_dragKeyTimer{ nullptr };
         Microsoft::UI::Xaml::UIElement::DragStarting_revoker m_dragStarting;
         std::uint64_t m_dragGeneration = 0;
-        com_ptr<::dora::app::FileListSource> m_source;        // the active pane's items
-        std::array<com_ptr<::dora::app::FileListSource>, 2> m_sources;
-        std::array<TabPtr, 2> m_paneTabs;                      // what each pane shows (second: two panes only)
-        std::int32_t m_pane = 0;                               // active pane (= its column)
-        bool m_dual = false;                                   // two panes
-        TabPtr m_nextActive;                                   // CloseTab: the tab to show next
+        com_ptr<::dora::app::FileListSource> m_source;        // the active split's items
+        std::map<std::uint32_t, std::unique_ptr<Pane>> m_panes;
+        ::dora::core::SplitLayout m_layout;
+        std::uint32_t m_pane = 0;                              // the active split
+        int m_scoped = 0;                                      // inside WithPane
+        bool m_hiDpiIcons = false;
+        double m_captionInset = 0;                             // caption buttons' width (DIPs)
+        TabPtr m_draggedTab;                                   // a tab being dragged (to another split)
         Windows::Foundation::IAsyncOperation<Windows::ApplicationModel::DataTransfer::DataPackageOperation> m_dragOperation{ nullptr };
         bool m_dragCancelled = false;                          // Esc during our own drag
 

@@ -29,7 +29,16 @@ namespace winrt::Dora::implementation
 
     void App::OnLaunched(LaunchActivatedEventArgs const&)
     {
-        m_window = make<MainWindow>();
+        try
+        {
+            m_window = make<MainWindow>();
+        }
+        catch (hresult_error const& e)
+        {
+            // Start-up failed: leave the reason beside a dump, then fail as before.
+            ::dora::app::diag::WriteDump(L"Start-up: " + std::wstring{ e.message() } + L" (0x" + std::to_wstring(static_cast<std::uint32_t>(e.code())) + L")");
+            throw;
+        }
         m_window.Activate();
         get_self<MainWindow>(m_window.as<winrt::Dora::MainWindow>())->ShowRestored(); // maximized again if it was
         ::dora::app::diag::Reinstall(); // after XAML has set up its own handlers

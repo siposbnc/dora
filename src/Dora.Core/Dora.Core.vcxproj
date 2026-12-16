@@ -43,7 +43,9 @@
     <ClInclude Include="include\dora\core\path_search.h" />
     <ClInclude Include="include\dora\core\search.h" />
     <ClInclude Include="include\dora\core\session.h" />
+    <ClInclude Include="include\dora\core\keymap.h" />
     <ClInclude Include="include\dora\core\sort.h" />
+    <ClInclude Include="include\dora\core\split_layout.h" />
     <ClInclude Include="include\dora\core\watcher.h" />
   </ItemGroup>
   <ItemGroup>
@@ -52,7 +54,9 @@
     <ClCompile Include="src\path_search.cpp" />
     <ClCompile Include="src\search.cpp" />
     <ClCompile Include="src\session.cpp" />
+    <ClCompile Include="src\keymap.cpp" />
     <ClCompile Include="src\sort.cpp" />
+    <ClCompile Include="src\split_layout.cpp" />
     <ClCompile Include="src\watcher.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
