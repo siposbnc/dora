@@ -52,7 +52,7 @@ C++/WinRT stays on 2.0.250303.1 until 3.x has been evaluated.
 
 `./tools/package.ps1` builds a signed `dist\Dora.msix` and `dist\Dora.appinstaller` (next build
 number each run, written back to `Package.appxmanifest`). Signing uses a self-signed
-`CN=Dora Dev` certificate kept in your CurrentUser store; `dist\Dora.cer` is its public part.
+`CN=Sipos Bence` certificate kept in your CurrentUser store; `dist\Dora.cer` is its public part.
 
 First install, once per machine:
 

@@ -1,3 +1,10 @@
+## To do
+
+### Window splitting (2026-12-16)
+- Dual pane needs a full rework into window splitting. The active split is highlighted. Drag and drop from one split to another works the same as within one split.
+  - Decided: each split has its own tabs; up to 4 splits, side by side or stacked; create by dragging a tab to an edge, a shortcut, or menu entries.
+  - Design (Claude Design): https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ. Waiting for your OK on it before building.
+
 ## To be reviewed
 
 ### Navigation
@@ -28,6 +35,11 @@
   - Done: in the list with a selection, Alt+Right opens Dora's menu at the first selected row. Elsewhere (nothing selected, typing a path) Alt+Right is still Forward; mouse button 5 is Forward too.
 - Right click shows a horizontal resize pointer until moved.
   - Done: the menu now opens 3 px away from the pointer, so the pointer is no longer on the menu's edge (checked: normal arrow after right-click).
+
+### Certificate (2026-12-16)
+- Use my name, Sipos Bence, in the certificate instead of Dora Dev.
+  - Done: the package publisher is now CN=Sipos Bence (manifest and tools/package.ps1). The new certificate is made the next time tools/package.ps1 runs, which needs Dora closed.
+- Column toggles and views: confirmed OK by you.
 
 ### Design (2026-12-16)
 - Utilize Claude Design at every UI and design choice. Menus/context menu/dropdowns/settings don't share the main window's design; unify the UI everywhere. The app needs a logo, without referencing Dora the Explorer (name only).

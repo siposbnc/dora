@@ -3,7 +3,7 @@
   Builds a signed Dora.msix and a Dora.appinstaller for auto-updating installs (personal use).
 
 .DESCRIPTION
-  - Signs with a self-signed "CN=Dora Dev" certificate (made once, kept in CurrentUser\My; the
+  - Signs with a self-signed "CN=Sipos Bence" certificate (made once, kept in CurrentUser\My; the
     public part is exported to dist\Dora.cer). The Publisher in Package.appxmanifest must match.
   - Bumps the package version (third number) unless -Version is given, and writes it back to
     src\Dora.App\Package.appxmanifest (commit that change: it is the release number).
