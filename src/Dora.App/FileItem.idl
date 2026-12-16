@@ -13,6 +13,7 @@ namespace Dora
         String TypeName{ get; };        // "Text Document", "File folder"
         String ExtensionText{ get; };   // "TXT"
         String Attributes{ get; };      // "RHSA"-style letters
+        String SyncGlyph{ get; };       // cloud folders: online-only / on this device / always kept here
         String Glyph{ get; };
         Microsoft.UI.Xaml.Media.Brush IconBrush{ get; };
         Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };

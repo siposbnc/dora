@@ -10,7 +10,8 @@ namespace winrt::Dora::implementation
     {
         FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
                  Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension = true,
-                 std::wstring_view note = {}, std::wstring_view type_name = {});
+                 std::wstring_view note = {}, std::wstring_view type_name = {},
+                 bool cloud = false);
 
         hstring Stem() const { return m_stem; }
         hstring Extension() const { return m_extension; }
@@ -21,6 +22,7 @@ namespace winrt::Dora::implementation
         hstring TypeName() const { return m_typeName; }
         hstring ExtensionText() const { return m_extensionText; }
         hstring Attributes() const { return m_attributes; }
+        hstring SyncGlyph() const { return m_syncGlyph; }
         hstring Glyph() const { return m_glyph; }
         Microsoft::UI::Xaml::Media::Brush IconBrush() const { return m_iconBrush; }
         Microsoft::UI::Xaml::Media::ImageSource Icon() const { return m_icon; }
@@ -53,6 +55,7 @@ namespace winrt::Dora::implementation
         hstring m_typeName;
         hstring m_extensionText;
         hstring m_attributes;
+        hstring m_syncGlyph;
         hstring m_glyph;
         Microsoft::UI::Xaml::Media::Brush m_iconBrush{ nullptr };
         Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };

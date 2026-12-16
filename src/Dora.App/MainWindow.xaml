@@ -369,7 +369,7 @@
                                     </Grid>
                                     <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                Foreground="{StaticResource DoraTextBrush}">
-                                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
+                                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind SyncGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
                                     </TextBlock>
                                 </Grid>
                                 <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"

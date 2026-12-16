@@ -99,7 +99,8 @@ namespace dora::app
                                                                              auto place = PlaceItemOf(entry);
                                                                              return place ? std::wstring_view{ place->note } : std::wstring_view{};
                                                                          }(),
-                                                                         entry.tag != 0 ? std::wstring_view{} : std::wstring_view{ TypeNameOf(entry) });
+                                                                         entry.tag != 0 ? std::wstring_view{} : std::wstring_view{ TypeNameOf(entry) },
+                                                                         m_cloud && entry.tag == 0);
             if (!entry.is_directory() && entry.tag == 0)
             {
                 // Real icon from the cache, or later: the row shows its glyph until then.

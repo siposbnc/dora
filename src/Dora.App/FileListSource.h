@@ -41,6 +41,7 @@ namespace dora::app
 
         // File extensions on/off (takes effect at the next Reset).
         void SetShowExtensions(bool show) noexcept { m_showExtensions = show; }
+        void SetCloud(bool cloud) noexcept { m_cloud = cloud; } // a OneDrive-style folder: rows show sync status
 
         // Places that are not folders: the rows' shell items (notes, IDs). Takes effect at the next Reset.
         void SetPlaceItems(std::shared_ptr<const places::Items> items) noexcept { m_placeItems = std::move(items); }
@@ -85,6 +86,7 @@ namespace dora::app
         std::vector<std::pair<std::int32_t, std::int32_t>> m_checked;
         std::int32_t m_cursor = -1;
         bool m_showExtensions = true;
+        bool m_cloud = false;
         std::shared_ptr<const places::Items> m_placeItems;
         bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot

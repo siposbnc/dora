@@ -13,6 +13,9 @@
 #include "Places.h"
 #include "Diagnostics.h"
 
+#include <winternl.h>
+#include <cfapi.h>
+
 #include <algorithm>
 #include <functional>
 #include <share.h>
@@ -1053,6 +1056,15 @@ namespace winrt::Dora::implementation
             search_options.include_system = options.include_system;
             result = core::search_tree(path, search, search_options, stop, on_batch);
         }
+        // A OneDrive-style folder? (rows then show sync status; nothing is ever downloaded to list it)
+        bool cloud = false;
+        if (!app::places::is_virtual(path))
+        {
+            CF_SYNC_ROOT_BASIC_INFO info{};
+            DWORD length = 0;
+            cloud = SUCCEEDED(::CfGetSyncRootInfoByPath(path.c_str(), CF_SYNC_ROOT_INFO_BASIC, &info, sizeof(info), &length)) ||
+                    length > 0;
+        }
         // Free space for the footer (local drives only: asking a network drive can hang).
         std::wstring free_text;
         if (path.size() >= 2 && path[1] == L':')
@@ -1077,6 +1089,7 @@ namespace winrt::Dora::implementation
         tab->error = snapshot->empty() ? result.error : 0;
         tab->free_text = free_text;
         tab->place_items = std::move(place_items);
+        tab->cloud = cloud;
         self->PublishSnapshot(tab, snapshot, true, silent);
         const auto shown = clock::now();
         if (tab->error == 0 && search.empty() && !app::places::is_virtual(path)) self->WatchTab(tab);
@@ -3188,6 +3201,7 @@ namespace winrt::Dora::implementation
     app::EntrySnapshot MainWindow::VisibleEntries(TabState& tab)
     {
         m_source->SetPlaceItems(tab.place_items);
+        m_source->SetCloud(tab.cloud);
         if (!tab.entries) return std::make_shared<const app::EntryList>();
         if (tab.filter.empty() || !tab.search.empty()) return tab.entries;
         if (tab.filtered && tab.filtered_from == tab.entries && tab.filtered_text == tab.filter) return tab.filtered;

@@ -54,6 +54,7 @@ namespace winrt::Dora::implementation
         std::wstring filtered_text;
         std::wstring free_text;                     // "126 GB free" for the footer
         bool rename_after_load = false;             // a new folder: start renaming it once it shows
+        bool cloud = false;                         // inside a OneDrive-style sync root (rows show sync status)
         std::shared_ptr<const ::dora::app::places::Items> place_items; // This PC, Recycle Bin...: the rows' shell items
 
         // Live updates: watches watched_path while the tab shows it.

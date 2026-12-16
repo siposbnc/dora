@@ -106,7 +106,10 @@ namespace dora::app
     std::wstring IconCache::KeyFor(::dora::core::FileEntry const& entry, std::wstring const& full_path)
     {
         const auto ext = ::dora::core::extension_of(entry.name);
-        if (has_own_icon(ext)) return full_path;
+        // Per-file icons read the file; never do that for cloud files that are not on this device
+        // (it would download them) or offline files. Those get their type's icon.
+        constexpr std::uint32_t offline = 0x1000; // FILE_ATTRIBUTE_OFFLINE
+        if (has_own_icon(ext) && !entry.is_online_only() && !(entry.attributes & offline)) return full_path;
         std::wstring key{ ext.empty() ? std::wstring_view{ L"." } : ext };
         std::transform(key.begin(), key.end(), key.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
         return key;

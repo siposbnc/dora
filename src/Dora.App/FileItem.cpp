@@ -42,7 +42,7 @@ namespace winrt::Dora::implementation
 
     FileItem::FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
                        Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension, std::wstring_view note,
-                       std::wstring_view type_name)
+                       std::wstring_view type_name, bool cloud)
         : m_iconBrush(icon_brush)
     {
         std::wstring_view name{ entry.name };
@@ -81,6 +81,15 @@ namespace winrt::Dora::implementation
             }
         }
         m_attributes = hstring{ letters };
+        if (cloud)
+        {
+            // Same meaning as Explorer's status column: cloud = online-only, filled check = always
+            // kept on this device, outline check = on this device (can be freed up).
+            constexpr std::uint32_t pinned = 0x80000; // FILE_ATTRIBUTE_PINNED
+            if (entry.is_online_only()) m_syncGlyph = L"   \uE753";
+            else if (entry.attributes & pinned) m_syncGlyph = L"   \uEC61";
+            else m_syncGlyph = L"   \uE930";
+        }
         if (entry.tag != 0 && name.size() == 2 && name[1] == L':') m_glyph = L"\uEDA2"; // a drive in This PC
     }
 
