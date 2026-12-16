@@ -3,6 +3,9 @@
 #include "FileItem.h"
 
 #include "dora/core/format.h"
+#include "dora/core/sort.h"
+
+#include <shellapi.h>
 
 using namespace winrt;
 using namespace winrt::Windows::Foundation;
@@ -95,7 +98,8 @@ namespace dora::app
                                                                          [&]() -> std::wstring_view {
                                                                              auto place = PlaceItemOf(entry);
                                                                              return place ? std::wstring_view{ place->note } : std::wstring_view{};
-                                                                         }());
+                                                                         }(),
+                                                                         entry.tag != 0 ? std::wstring_view{} : std::wstring_view{ TypeNameOf(entry) });
             if (!entry.is_directory() && entry.tag == 0)
             {
                 // Real icon from the cache, or later: the row shows its glyph until then.
@@ -204,5 +208,22 @@ namespace dora::app
     void FileListSource::VectorChanged(event_token const& token) noexcept
     {
         m_changed.remove(token);
+    }
+
+    std::wstring const& FileListSource::TypeNameOf(::dora::core::FileEntry const& entry)
+    {
+        // The shell's type name ("Text Document"), looked up once per extension; it comes from the
+        // registry (no file access), so it is cheap enough for the rows being shown.
+        const bool folder = entry.is_directory();
+        std::wstring key = folder ? std::wstring{ L"<folder>" } : std::wstring{ ::dora::core::extension_of(entry.name) };
+        for (auto& ch : key) ch = static_cast<wchar_t>(::towlower(ch));
+        if (auto it = m_typeNames.find(key); it != m_typeNames.end()) return it->second;
+        SHFILEINFOW info{};
+        std::wstring name;
+        const std::wstring probe = folder ? std::wstring{ L"folder" } : L"x" + key;
+        if (::SHGetFileInfoW(probe.c_str(), folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
+                             SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES))
+            name = info.szTypeName;
+        return m_typeNames.emplace(std::move(key), std::move(name)).first->second;
     }
 }

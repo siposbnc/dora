@@ -5,6 +5,7 @@
 #include "dora/core/file_entry.h"
 
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace dora::app
@@ -78,6 +79,8 @@ namespace dora::app
         EntrySnapshot m_entries;
         std::wstring m_folder;
         IconCache m_iconCache;
+        std::wstring const& TypeNameOf(::dora::core::FileEntry const& entry); // cached per extension
+        std::unordered_map<std::wstring, std::wstring> m_typeNames;
         std::vector<IInspectable> m_items;     // lazily created row objects, same indices as m_entries
         std::vector<std::pair<std::int32_t, std::int32_t>> m_checked;
         std::int32_t m_cursor = -1;

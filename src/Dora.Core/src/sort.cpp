@@ -95,6 +95,8 @@ namespace dora::core
             case SortKey::Modified: c = three_way(a.last_write, b.last_write); break;
             case SortKey::Size: c = three_way(a.size, b.size); break;
             case SortKey::Type: c = compare_keys(ext_keys[l], ext_keys[r]); break;
+            case SortKey::Created: c = three_way(a.creation, b.creation); break;
+            case SortKey::Attributes: c = three_way(a.attributes, b.attributes); break;
             }
             if (c != 0) return c * direction < 0;
             // Ties on the chosen column are always listed A to Z, whatever the direction.

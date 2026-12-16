@@ -19,6 +19,8 @@ namespace dora::core
             case SortKey::Modified: return L"modified";
             case SortKey::Size: return L"size";
             case SortKey::Type: return L"type";
+            case SortKey::Created: return L"created";
+            case SortKey::Attributes: return L"attributes";
             case SortKey::Name: break;
             }
             return L"name";
@@ -29,6 +31,8 @@ namespace dora::core
             if (s == L"modified") return SortKey::Modified;
             if (s == L"size") return SortKey::Size;
             if (s == L"type") return SortKey::Type;
+            if (s == L"created") return SortKey::Created;
+            if (s == L"attributes") return SortKey::Attributes;
             return SortKey::Name;
         }
 

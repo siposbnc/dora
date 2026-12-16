@@ -209,7 +209,7 @@
                                 Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="View and more">
                             <FontIcon Glyph="&#xE712;" FontSize="14" />
                             <Button.Flyout>
-                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <MenuFlyout x:Name="ViewMenu" Placement="BottomEdgeAlignedRight">
                                     <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
                                     <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
@@ -224,11 +224,18 @@
                 </Grid>
 
                 <!-- Column labels (click to sort) -->
-                <Grid Grid.Row="1" Padding="50,4,30,8" ColumnSpacing="16">
+                <!-- Columns: Name, Modified, Created, Type, Extension, Attributes, Size. Optional ones
+                     are set to width 0 and collapsed (ApplyColumns); each carries its own 16 px gap.
+                     Right-click here to choose columns. -->
+                <Grid x:Name="ColumnHeader" Grid.Row="1" Padding="50,4,30,8" Background="Transparent">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="150" />
-                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="166" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="112" />
                     </Grid.ColumnDefinitions>
                     <Grid.Resources>
                         <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="Transparent" />
@@ -242,13 +249,40 @@
                         </StackPanel>
                     </Button>
                     <Button x:Name="ModifiedHeader" Grid.Column="1" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
-                            Click="OnModifiedHeaderClick">
+                            Margin="16,0,0,0" Click="OnModifiedHeaderClick">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <TextBlock x:Name="ModifiedHeaderText" Text="Modified" FontSize="12" />
                             <FontIcon x:Name="ModifiedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="SizeHeader" Grid.Column="2" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                    <Button x:Name="CreatedHeader" Grid.Column="2" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnCreatedHeaderClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="Created" FontSize="12" />
+                            <FontIcon x:Name="CreatedArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="TypeHeader" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnTypeHeaderClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="Type" FontSize="12" />
+                            <FontIcon x:Name="TypeArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ExtensionHeader" Grid.Column="4" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnTypeHeaderClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="Ext" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="AttributesHeader" Grid.Column="5" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
+                            Margin="16,0,0,0" Visibility="Collapsed" Click="OnAttributesHeaderClick">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Text="Attr" FontSize="12" />
+                            <FontIcon x:Name="AttributesArrow" FontSize="10" Glyph="&#xE70E;" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SizeHeader" Grid.Column="6" Style="{StaticResource DoraQuietButton}" Height="24" Padding="0"
                             HorizontalAlignment="Right" HorizontalContentAlignment="Right" Click="OnSizeHeaderClick">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <TextBlock Text="Size" FontSize="12" />
@@ -261,7 +295,8 @@
                 <ListView x:Name="FileList" Grid.Row="2" KeyboardAcceleratorPlacementMode="Hidden" Padding="12,0,12,4" SelectionMode="Extended"
                           IsItemClickEnabled="False" DoubleTapped="OnFileListDoubleTapped"
                           SelectionChanged="OnFileListSelectionChanged" ContextRequested="OnFileListContextRequested"
-                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop">
+                          AllowDrop="True" DragEnter="OnListDragEnter" DragOver="OnListDragOver" Drop="OnListDrop"
+                          ContainerContentChanging="OnContainerContentChanging">
                     <ListView.KeyboardAccelerators>
                         <!-- On the list only, so they never fire while typing a path. -->
                         <KeyboardAccelerator Key="C" Modifiers="Control" Invoked="OnCopyAccelerator" />
@@ -298,13 +333,17 @@
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:FileItem">
-                            <Grid ColumnSpacing="16">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="150" />
-                                    <ColumnDefinition Width="96" />
+                                    <ColumnDefinition Width="166" />
+                                    <ColumnDefinition Width="0" />
+                                    <ColumnDefinition Width="0" />
+                                    <ColumnDefinition Width="0" />
+                                    <ColumnDefinition Width="0" />
+                                    <ColumnDefinition Width="112" />
                                 </Grid.ColumnDefinitions>
-                                <Border Grid.ColumnSpan="3" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
+                                <Border Grid.ColumnSpan="7" Margin="-8,0,-18,0" CornerRadius="9" BorderThickness="1"
                                         BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
@@ -333,9 +372,17 @@
                                         <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
                                     </TextBlock>
                                 </Grid>
-                                <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center"
+                                <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
                                            Foreground="{StaticResource DoraFaintBrush}" />
-                                <TextBlock Grid.Column="2" Text="{x:Bind Size}" FontSize="12" VerticalAlignment="Center"
+                                <TextBlock Grid.Column="2" Text="{x:Bind Created}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                                           Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                                <TextBlock Grid.Column="3" Text="{x:Bind TypeName}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                                <TextBlock Grid.Column="4" Text="{x:Bind ExtensionText}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                                <TextBlock Grid.Column="5" Text="{x:Bind Attributes}" FontSize="12" VerticalAlignment="Center" Margin="16,0,0,0"
+                                           FontFamily="Consolas" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                                <TextBlock Grid.Column="6" Text="{x:Bind Size}" FontSize="12" VerticalAlignment="Center"
                                            HorizontalAlignment="Right" Foreground="{StaticResource DoraFaintBrush}" />
                             </Grid>
                         </DataTemplate>

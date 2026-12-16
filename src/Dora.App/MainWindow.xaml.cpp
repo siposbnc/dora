@@ -201,6 +201,17 @@ namespace winrt::Dora::implementation
 
         LoadSettings();
         ApplyTheme();
+        ApplyColumns();
+        {
+            // Choose columns: right-click the column labels, or ... > Columns.
+            MenuFlyout header_menu;
+            BuildColumnsMenu(header_menu.Items());
+            ColumnHeader().ContextFlyout(header_menu);
+            MenuFlyoutSubItem columns;
+            columns.Text(L"Columns");
+            BuildColumnsMenu(columns.Items());
+            ViewMenu().Items().InsertAt(3, columns);
+        }
         Root().ActualThemeChanged([this](auto&&, auto&&) { ApplyTheme(); }); // Windows switched light/dark
         {
             Input::KeyboardAccelerator settings;
@@ -1279,7 +1290,7 @@ namespace winrt::Dora::implementation
         wchar_t timing[96];
         std::swprintf(timing, std::size(timing), L"sorted in %.0f ms · on screen %.0f ms", ms(done - start),
                       ms(clock::now() - start));
-        tab->timing = timing;
+        tab->timing = tab->free_text.empty() ? std::wstring{ timing } : tab->free_text + L"  ·  " + timing;
         if (tab == self->m_active) self->TimingText().Text(tab->timing);
         self->Log(L"sort\titems=%zu\tsort_ms=%.1f\ttotal_ms=%.1f\n", sorted->size(), ms(done - start),
                   ms(clock::now() - start));
@@ -1312,11 +1323,18 @@ namespace winrt::Dora::implementation
             { NameArrow(), core::SortKey::Name },
             { ModifiedArrow(), core::SortKey::Modified },
             { SizeArrow(), core::SortKey::Size },
+            { CreatedArrow(), core::SortKey::Created },
+            { TypeArrow(), core::SortKey::Type },
+            { AttributesArrow(), core::SortKey::Attributes },
         };
         const std::pair<Button, core::SortKey> headers[]{
             { NameHeader(), core::SortKey::Name },
             { ModifiedHeader(), core::SortKey::Modified },
             { SizeHeader(), core::SortKey::Size },
+            { CreatedHeader(), core::SortKey::Created },
+            { TypeHeader(), core::SortKey::Type },
+            { ExtensionHeader(), core::SortKey::Type },
+            { AttributesHeader(), core::SortKey::Attributes },
         };
         for (auto const& [arrow, key] : arrows)
         {
@@ -1643,6 +1661,9 @@ namespace winrt::Dora::implementation
     void MainWindow::OnNameHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Name); }
     void MainWindow::OnModifiedHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Modified); }
     void MainWindow::OnSizeHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Size); }
+    void MainWindow::OnCreatedHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Created); }
+    void MainWindow::OnTypeHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Type); }
+    void MainWindow::OnAttributesHeaderClick(IInspectable const&, RoutedEventArgs const&) { SetSort(core::SortKey::Attributes); }
 
     void MainWindow::OnFileListDoubleTapped(IInspectable const&, DoubleTappedRoutedEventArgs const&) { OpenSelected(); }
 
@@ -3350,6 +3371,7 @@ namespace winrt::Dora::implementation
                 return v ? unbox_value<std::int32_t>(v) : fallback;
             };
             m_theme = std::clamp(read_int(L"theme", 0), 0, 2);
+            m_columns = read_int(L"columns", column_type);
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
@@ -3372,6 +3394,7 @@ namespace winrt::Dora::implementation
             values.Insert(L"showExtensions", box_value(m_showExtensions));
             values.Insert(L"mica", box_value(m_mica));
             values.Insert(L"theme", box_value(m_theme));
+            values.Insert(L"columns", box_value(m_columns));
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
@@ -3816,5 +3839,103 @@ namespace winrt::Dora::implementation
         self->ApplyViewOptions(hidden.IsChecked().Value(), system.IsChecked().Value(), extensions.IsChecked().Value()); // saves too
         self->SaveSettings();
         self->ApplyTheme();
+    }
+
+
+    // ---- columns -------------------------------------------------------------------------------
+
+    namespace
+    {
+        struct OptionalColumn
+        {
+            std::int32_t bit;
+            std::int32_t grid_column;
+            double width; // without the 16 px gap
+            wchar_t const* label;
+        };
+        constexpr OptionalColumn optional_columns[]{
+            { 1, 2, 150, L"Date created" },
+            { 2, 3, 150, L"Type" },
+            { 4, 4, 56, L"Extension" },
+            { 8, 5, 56, L"Attributes" },
+        };
+    }
+
+    void MainWindow::ApplyColumns()
+    {
+        ++m_columnsVersion;
+        auto apply = [&](Grid const& grid, bool header) {
+            if (!grid || grid.ColumnDefinitions().Size() < 7) return;
+            for (auto const& col : optional_columns)
+            {
+                const bool on = (m_columns & col.bit) != 0;
+                grid.ColumnDefinitions().GetAt(col.grid_column).Width(GridLengthHelper::FromPixels(on ? col.width + 16 : 0));
+            }
+            for (auto const& child : grid.Children())
+            {
+                const auto column = Grid::GetColumn(child.as<FrameworkElement>());
+                for (auto const& col : optional_columns)
+                {
+                    if (col.grid_column == column && Grid::GetColumnSpan(child.as<FrameworkElement>()) == 1)
+                        child.Visibility((m_columns & col.bit) ? Visibility::Visible : Visibility::Collapsed);
+                }
+            }
+            if (!header) grid.Tag(box_value(m_columnsVersion));
+        };
+        apply(ColumnHeader(), true);
+        // Rows on screen now; others get it as they are (re)used (OnContainerContentChanging).
+        if (auto panel = FileList().ItemsPanelRoot())
+        {
+            for (auto const& child : panel.Children())
+            {
+                if (auto item = child.try_as<ListViewItem>()) apply(item.ContentTemplateRoot().try_as<Grid>(), false);
+            }
+        }
+    }
+
+    void MainWindow::OnContainerContentChanging(ListViewBase const&, ContainerContentChangingEventArgs const& args)
+    {
+        if (args.InRecycleQueue()) return;
+        auto grid = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
+        if (!grid) return;
+        if (auto tag = grid.Tag(); tag && unbox_value<std::uint32_t>(tag) == m_columnsVersion) return; // already current
+        for (auto const& col : optional_columns)
+        {
+            const bool on = (m_columns & col.bit) != 0;
+            grid.ColumnDefinitions().GetAt(col.grid_column).Width(GridLengthHelper::FromPixels(on ? col.width + 16 : 0));
+        }
+        for (auto const& child : grid.Children())
+        {
+            auto element = child.as<FrameworkElement>();
+            const auto column = Grid::GetColumn(element);
+            for (auto const& col : optional_columns)
+            {
+                if (col.grid_column == column && Grid::GetColumnSpan(element) == 1)
+                    child.Visibility((m_columns & col.bit) ? Visibility::Visible : Visibility::Collapsed);
+            }
+        }
+        grid.Tag(box_value(m_columnsVersion));
+    }
+
+    void MainWindow::BuildColumnsMenu(IVector<MenuFlyoutItemBase> const& items)
+    {
+        for (auto const& col : optional_columns)
+        {
+            ToggleMenuFlyoutItem item;
+            item.Text(col.label);
+            item.IsChecked((m_columns & col.bit) != 0);
+            const auto bit = col.bit;
+            item.Click([weak = get_weak(), bit](IInspectable const& sender, auto&&) {
+                auto self = weak.get();
+                if (!self) return;
+                const bool on = sender.as<ToggleMenuFlyoutItem>().IsChecked();
+                self->m_columns = on ? (self->m_columns | bit) : (self->m_columns & ~bit);
+                self->SaveSettings();
+                self->ApplyColumns();
+                for (auto const& [toggle, b] : self->m_columnToggles) toggle.IsChecked((self->m_columns & b) != 0);
+            });
+            m_columnToggles.push_back({ item, bit });
+            items.Append(item);
+        }
     }
 }

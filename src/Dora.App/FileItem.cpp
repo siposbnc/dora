@@ -41,7 +41,8 @@ namespace winrt::Dora::implementation
     }
 
     FileItem::FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
-                       Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension, std::wstring_view note)
+                       Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension, std::wstring_view note,
+                       std::wstring_view type_name)
         : m_iconBrush(icon_brush)
     {
         std::wstring_view name{ entry.name };
@@ -59,6 +60,27 @@ namespace winrt::Dora::implementation
         m_modified = entry.last_write == 0 ? hstring{} : hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
         m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
         m_glyph = GlyphFor(entry);
+        m_created = entry.creation == 0 ? hstring{} : hstring{ ::dora::core::format_relative_date(entry.creation, now_ticks) };
+        m_typeName = hstring{ type_name };
+        if (!ext.empty())
+        {
+            std::wstring upper{ ext.substr(1) };
+            for (auto& ch : upper) ch = static_cast<wchar_t>(::towupper(ch));
+            m_extensionText = hstring{ upper };
+        }
+        // Explorer's attribute letters.
+        std::wstring letters;
+        struct Flag { std::uint32_t bit; wchar_t letter; };
+        static constexpr Flag flags[]{ { 0x1, L'R' }, { 0x2, L'H' }, { 0x4, L'S' }, { 0x20, L'A' }, { 0x800, L'C' },
+                                       { 0x4000, L'E' }, { 0x400, L'L' }, { 0x1000, L'O' } };
+        if (entry.tag == 0)
+        {
+            for (auto const& f : flags)
+            {
+                if (entry.attributes & f.bit) letters += f.letter;
+            }
+        }
+        m_attributes = hstring{ letters };
         if (entry.tag != 0 && name.size() == 2 && name[1] == L':') m_glyph = L"\uEDA2"; // a drive in This PC
     }
 

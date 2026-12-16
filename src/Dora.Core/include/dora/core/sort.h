@@ -12,7 +12,9 @@ namespace dora::core
         Name,
         Modified,
         Size,
-        Type,   // by extension, then name
+        Type,       // by extension, then name
+        Created,
+        Attributes, // by the FILE_ATTRIBUTE_* bits
     };
 
     struct SortOrder

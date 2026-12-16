@@ -101,6 +101,11 @@ namespace winrt::Dora::implementation
         void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnViewOptionClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnCreatedHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTypeHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnAttributesHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const&,
+                                        Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnSettingsClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -259,6 +264,8 @@ namespace winrt::Dora::implementation
         void LoadSettings();
         void SaveSettings();
         void ApplyTheme();
+        void ApplyColumns();
+        void BuildColumnsMenu(Windows::Foundation::Collections::IVector<Microsoft::UI::Xaml::Controls::MenuFlyoutItemBase> const& items);
         void ApplyViewOptions(bool hidden, bool system, bool extensions);
         std::wstring StartLocation() const;
         fire_and_forget OpenSettings();
@@ -272,6 +279,10 @@ namespace winrt::Dora::implementation
         bool m_showHidden = false;      // view options (saved in LocalSettings)
         bool m_showSystem = false;
         bool m_showExtensions = true;
+        static constexpr std::int32_t column_type = 2;
+        std::int32_t m_columns = column_type; // optional columns shown: 1 created, 2 type, 4 extension, 8 attributes
+        std::uint32_t m_columnsVersion = 0;
+        std::vector<std::pair<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem, std::int32_t>> m_columnToggles;
         std::int32_t m_theme = 0;         // 0 = same as Windows, 1 = light, 2 = dark
         bool m_mica = true;               // translucent window background
         std::int32_t m_startMode = 0;     // 0 = last session's tabs, 1 = Home, 2 = This PC, 3 = m_startFolder

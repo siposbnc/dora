@@ -9,6 +9,10 @@ namespace Dora
         String Location{ get; };        // search results: the sub-folder it was found in
         String Modified{ get; };
         String Size{ get; };
+        String Created{ get; };
+        String TypeName{ get; };        // "Text Document", "File folder"
+        String ExtensionText{ get; };   // "TXT"
+        String Attributes{ get; };      // "RHSA"-style letters
         String Glyph{ get; };
         Microsoft.UI.Xaml.Media.Brush IconBrush{ get; };
         Microsoft.UI.Xaml.Media.ImageSource Icon{ get; };

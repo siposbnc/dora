@@ -137,3 +137,19 @@ TEST_CASE("sorting 100k entries")
     CHECK(v[1].name == L"file-2.dat");
     CHECK(v.back().name == L"file-100000.dat");
 }
+
+TEST_CASE("sort by created and by attributes; ties stay A to Z")
+{
+    std::vector<FileEntry> e(3);
+    e[0].name = L"c"; e[0].creation = 300; e[0].attributes = 0x20;
+    e[1].name = L"a"; e[1].creation = 100; e[1].attributes = 0x21;
+    e[2].name = L"b"; e[2].creation = 100; e[2].attributes = 0x20;
+    sort_entries(e, { SortKey::Created, true, true });
+    CHECK(e[0].name == L"a");
+    CHECK(e[1].name == L"b");
+    CHECK(e[2].name == L"c");
+    sort_entries(e, { SortKey::Attributes, false, true });
+    CHECK(e[0].name == L"a"); // 0x21 first when descending
+    CHECK(e[1].name == L"b"); // then the 0x20 ones, A to Z
+    CHECK(e[2].name == L"c");
+}
