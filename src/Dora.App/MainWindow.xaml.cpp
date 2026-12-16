@@ -4245,26 +4245,26 @@ namespace winrt::Dora::implementation
         // Shortcuts page (design: Dora Split View canvas, "Settings > Shortcuts"): every command by
         // group; click its key to record a new one. Edits go to a copy, kept only on Save.
         auto keymap = std::make_shared<core::Keymap>(m_keymap);
-        auto recording = std::make_shared<std::wstring>(); // command whose key is being recorded
+        // The key being recorded: which command, and which of its keys (index == count: a new one).
+        struct Recording
+        {
+            std::wstring id;
+            std::size_t index = 0;
+        };
+        auto recording = std::make_shared<std::optional<Recording>>();
+        auto rebuilding = std::make_shared<bool>(false);
         StackPanel keys_panel;
         keys_panel.Spacing(2);
         keys_panel.MinWidth(440);
-        std::vector<std::pair<std::wstring, Button>> chips;
-        auto chip_text = [this, keymap](std::wstring const& id) {
-            auto const& chords = keymap->chords(id);
-            if (chords.empty()) return std::wstring{ L"Not set" };
-            std::wstring text;
-            for (std::size_t i = 0; i < chords.size(); ++i) text += (i ? L"  or  " : L"") + ChordText(chords[i]);
-            return text;
-        };
-        auto refresh_chips = std::make_shared<std::function<void()>>();
+        static constexpr wchar_t const* hint = L"Click a key to change it, + to add another. Esc cancels, Backspace removes the key.";
         TextBlock note;
         note.FontSize(12);
         note.Foreground(dora_brush(L"DoraFaintBrush"));
         note.TextWrapping(TextWrapping::Wrap);
-        note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
+        note.Text(hint);
         note.Margin(ThicknessHelper::FromLengths(0, 0, 0, 4));
         keys_panel.Children().Append(note);
+        std::vector<std::pair<std::wstring, StackPanel>> rows; // each command's chips
         std::wstring group;
         for (auto const& command : m_commands)
         {
@@ -4288,93 +4288,106 @@ namespace winrt::Dora::implementation
             label.VerticalAlignment(VerticalAlignment::Center);
             label.TextTrimming(TextTrimming::CharacterEllipsis);
             row.Children().Append(label);
-
-            Button chip;
-            Grid::SetColumn(chip, 1);
-            chip.Height(28);
-            chip.MinWidth(70);
-            chip.Padding(ThicknessHelper::FromLengths(10, 0, 10, 1));
-            chip.FontSize(12);
-            chip.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
-            chip.BorderThickness(ThicknessHelper::FromUniformLength(1));
-            chip.VerticalAlignment(VerticalAlignment::Center);
-            chip.FocusVisualPrimaryThickness(ThicknessHelper::FromUniformLength(1));
-            chip.FocusVisualSecondaryThickness(ThicknessHelper::FromUniformLength(0));
-            const std::wstring id = command.id;
-            chip.Click([recording, id, refresh_chips](IInspectable const& sender, auto&&) {
-                *recording = id;
-                (*refresh_chips)();
-                sender.as<Control>().Focus(FocusState::Programmatic);
-            });
-            // Keys go to the chip being recorded; Preview, so Enter/Space/Esc never reach the
-            // button or the dialog while recording.
-            chip.PreviewKeyDown([this, recording, id, keymap, refresh_chips, note](IInspectable const&, KeyRoutedEventArgs const& args) {
-                if (*recording != id) return;
-                const auto vk = static_cast<std::uint32_t>(args.Key());
-                args.Handled(true);
-                switch (vk)
-                {
-                case VK_CONTROL: case VK_SHIFT: case VK_MENU: case VK_LWIN: case VK_RWIN:
-                    return; // wait for the actual key
-                default: break;
-                }
-                std::uint32_t modifiers = 0;
-                if (::GetKeyState(VK_CONTROL) < 0) modifiers |= core::KeyChord::Ctrl;
-                if (::GetKeyState(VK_SHIFT) < 0) modifiers |= core::KeyChord::Shift;
-                if (::GetKeyState(VK_MENU) < 0) modifiers |= core::KeyChord::Alt;
-                recording->clear();
-                if (vk == VK_ESCAPE && modifiers == 0)
-                {
-                    note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
-                }
-                else if ((vk == VK_BACK || vk == VK_DELETE) && modifiers == 0)
-                {
-                    keymap->assign(id, std::nullopt);
-                    note.Text(L"Shortcut removed.");
-                }
-                else
-                {
-                    const core::KeyChord chord{ vk, modifiers };
-                    if (auto previous = keymap->assign(id, chord))
-                    {
-                        auto const* other = FindCommand(*previous);
-                        note.Text(ChordText(chord) + L" was used by “" + (other ? other->label : *previous) + L"”, which now has no shortcut.");
-                    }
-                    else note.Text(L"Click a key to change it. Esc cancels, Backspace removes it.");
-                }
-                (*refresh_chips)();
-            });
-            chip.LostFocus([recording, id, refresh_chips](auto&&, auto&&) {
-                if (*recording == id)
-                {
-                    recording->clear();
-                    (*refresh_chips)();
-                }
-            });
-            row.Children().Append(chip);
+            StackPanel keys;
+            keys.Orientation(Orientation::Horizontal);
+            keys.Spacing(6);
+            keys.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(keys, 1);
+            row.Children().Append(keys);
             keys_panel.Children().Append(row);
-            chips.emplace_back(id, chip);
+            rows.emplace_back(command.id, keys);
         }
-        *refresh_chips = [this, chips, recording, keymap, chip_text]() {
-            for (auto const& [id, chip] : chips)
+
+        // One chip per key, plus "+" to add one (design: Dora Split View canvas, Shortcuts).
+        auto rebuild = std::make_shared<std::function<void()>>();
+        std::weak_ptr<std::function<void()>> weak_rebuild = rebuild;
+        *rebuild = [this, rows, recording, rebuilding, keymap, note, weak_rebuild]() {
+            *rebuilding = true;
+            for (auto const& [id, keys] : rows)
             {
-                const bool rec = *recording == id;
-                const bool none = keymap->chords(id).empty();
-                chip.Content(box_value(rec ? std::wstring{ L"Press keys…" } : chip_text(id)));
-                chip.Foreground(dora_brush(rec ? L"DoraAccentBrush" : none ? L"DoraFaintBrush" : L"DoraTextBrush"));
-                chip.Background(dora_brush(rec ? L"DoraAccentFillBrush" : none ? L"DoraClearBrush" : L"DoraRaisedBrush"));
-                chip.BorderBrush(dora_brush(rec ? L"DoraAccentBrush" : none ? L"DoraOutlineBrush" : L"DoraClearBrush"));
+                keys.Children().Clear();
+                auto const& chords = keymap->chords(id);
+                for (std::size_t i = 0; i <= chords.size(); ++i)
+                {
+                    const bool add = i == chords.size();
+                    const bool rec = *recording && (*recording)->id == id && (*recording)->index == i;
+                    Button chip;
+                    chip.Height(28);
+                    chip.MinWidth(add ? 28 : 60);
+                    chip.Padding(ThicknessHelper::FromLengths(add ? 8 : 10, 0, add ? 8 : 10, 1));
+                    chip.FontSize(12);
+                    chip.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+                    chip.BorderThickness(ThicknessHelper::FromUniformLength(1));
+                    chip.FocusVisualPrimaryThickness(ThicknessHelper::FromUniformLength(1));
+                    chip.FocusVisualSecondaryThickness(ThicknessHelper::FromUniformLength(0));
+                    std::wstring text = rec ? L"Press keys…" : add ? (chords.empty() ? L"Not set   +" : L"+") : ChordText(chords[i]);
+                    chip.Content(box_value(text));
+                    chip.Foreground(dora_brush(rec ? L"DoraAccentBrush" : add ? L"DoraFaintBrush" : L"DoraTextBrush"));
+                    chip.Background(dora_brush(rec ? L"DoraAccentFillBrush" : add ? L"DoraClearBrush" : L"DoraRaisedBrush"));
+                    chip.BorderBrush(dora_brush(rec ? L"DoraAccentBrush" : add ? L"DoraOutlineBrush" : L"DoraClearBrush"));
+                    ToolTipService::SetToolTip(chip, box_value(add ? L"Add a shortcut" : L"Change this shortcut"));
+                    chip.Click([recording, weak_rebuild, id, i](auto&&, auto&&) {
+                        *recording = Recording{ id, i };
+                        if (auto r = weak_rebuild.lock()) (*r)();
+                    });
+                    if (rec)
+                    {
+                        // The new chip takes the keyboard once it is on screen.
+                        chip.Loaded([](IInspectable const& sender, auto&&) { sender.as<Control>().Focus(FocusState::Programmatic); });
+                        // Preview: Enter/Space/Esc never reach the button or the dialog while recording.
+                        chip.PreviewKeyDown([this, recording, weak_rebuild, keymap, note, id, i](IInspectable const&, KeyRoutedEventArgs const& args) {
+                            const auto vk = static_cast<std::uint32_t>(args.Key());
+                            args.Handled(true);
+                            switch (vk)
+                            {
+                            case VK_CONTROL: case VK_SHIFT: case VK_MENU: case VK_LWIN: case VK_RWIN:
+                                return; // wait for the actual key
+                            default: break;
+                            }
+                            std::uint32_t modifiers = 0;
+                            if (::GetKeyState(VK_CONTROL) < 0) modifiers |= core::KeyChord::Ctrl;
+                            if (::GetKeyState(VK_SHIFT) < 0) modifiers |= core::KeyChord::Shift;
+                            if (::GetKeyState(VK_MENU) < 0) modifiers |= core::KeyChord::Alt;
+                            recording->reset();
+                            if (vk == VK_ESCAPE && modifiers == 0) note.Text(hint);
+                            else if ((vk == VK_BACK || vk == VK_DELETE) && modifiers == 0)
+                            {
+                                keymap->assign_at(id, i, std::nullopt);
+                                note.Text(L"Key removed.");
+                            }
+                            else
+                            {
+                                const core::KeyChord chord{ vk, modifiers };
+                                if (auto previous = keymap->assign_at(id, i, chord))
+                                {
+                                    auto const* other = FindCommand(*previous);
+                                    note.Text(ChordText(chord) + L" was used by “" + (other ? other->label : *previous) + L"”; it moved here.");
+                                }
+                                else note.Text(hint);
+                            }
+                            if (auto r = weak_rebuild.lock()) (*r)();
+                        });
+                        chip.LostFocus([this, recording, rebuilding, weak_rebuild, id, i](auto&&, auto&&) {
+                            if (*rebuilding || !*recording || (*recording)->id != id || (*recording)->index != i) return;
+                            recording->reset(); // clicked elsewhere: stop recording
+                            m_dispatcher.TryEnqueue([weak_rebuild]() { if (auto r = weak_rebuild.lock()) (*r)(); });
+                        });
+                    }
+                    keys.Children().Append(chip);
+                }
             }
+            *rebuilding = false;
         };
-        (*refresh_chips)();
+        (*rebuild)();
         Button reset;
         reset.Style(app_resource<Style>(L"DoraQuietButton"));
         reset.Content(box_value(L"Reset all shortcuts"));
         reset.Margin(ThicknessHelper::FromLengths(0, 12, 0, 0));
-        reset.Click([keymap, refresh_chips, note](auto&&, auto&&) {
+        reset.Click([keymap, recording, rebuild, note](auto&&, auto&&) {
             keymap->reset();
+            recording->reset();
             note.Text(L"All shortcuts are back to the defaults.");
-            (*refresh_chips)();
+            (*rebuild)();
         });
         keys_panel.Children().Append(reset);
         ScrollViewer keys_scroll;

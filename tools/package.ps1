@@ -67,7 +67,13 @@ if (Test-Path $packages) { Remove-Item $packages -Recurse -Force }
 & $msbuild "$root\src\Dora.App\Dora.App.vcxproj" -p:Configuration=Release -p:Platform=$Platform `
     -p:GenerateAppxPackageOnBuild=true -p:AppxPackageSigningEnabled=true -p:PackageCertificateThumbprint=$($cert.Thumbprint) `
     -p:AppxBundle=Never -p:UapAppxPackageBuildMode=SideloadOnly "-p:AppxPackageDir=$packages\\" -m -nologo -v:minimal
-if ($LASTEXITCODE) { throw 'build failed' }
+if ($LASTEXITCODE) {
+    # Short of memory for parallel compiles (C3859/C1076): one compiler at a time.
+    & $msbuild "$root\src\Dora.App\Dora.App.vcxproj" -p:Configuration=Release -p:Platform=$Platform `
+        -p:GenerateAppxPackageOnBuild=true -p:AppxPackageSigningEnabled=true -p:PackageCertificateThumbprint=$($cert.Thumbprint) `
+        -p:AppxBundle=Never -p:UapAppxPackageBuildMode=SideloadOnly "-p:AppxPackageDir=$packages\\" -m:1 -p:CL_MPCount=1 -nologo -v:minimal
+    if ($LASTEXITCODE) { throw 'build failed' }
+}
 
 $built = Get-ChildItem $packages -Recurse -Filter 'Dora.App_*.msix' | Select-Object -First 1
 if (-not $built) { throw 'no package produced' }

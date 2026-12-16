@@ -73,6 +73,37 @@ namespace dora::core
         return previous_owner;
     }
 
+    std::optional<std::wstring> Keymap::assign_at(std::wstring const& command, std::size_t index, std::optional<KeyChord> chord)
+    {
+        auto it = m_bindings.find(command);
+        if (it == m_bindings.end()) return std::nullopt;
+        auto& chords = it->second;
+        if (!chord)
+        {
+            if (index < chords.size()) chords.erase(chords.begin() + static_cast<std::ptrdiff_t>(index));
+            return std::nullopt;
+        }
+        std::optional<std::wstring> previous_owner;
+        for (auto& [other, other_chords] : m_bindings)
+        {
+            if (other == command) continue;
+            const auto before = other_chords.size();
+            std::erase(other_chords, *chord);
+            if (other_chords.size() != before) previous_owner = other;
+        }
+        // Already one of this command's keys: nothing to add twice.
+        const auto existing = std::find(chords.begin(), chords.end(), *chord);
+        if (existing != chords.end())
+        {
+            if (index < chords.size() && existing - chords.begin() != static_cast<std::ptrdiff_t>(index))
+                chords.erase(chords.begin() + static_cast<std::ptrdiff_t>(index)); // the slot being changed goes
+            return previous_owner;
+        }
+        if (index < chords.size()) chords[index] = *chord;
+        else chords.push_back(*chord);
+        return previous_owner;
+    }
+
     void Keymap::reset() { m_bindings = m_defaults; }
 
     std::wstring Keymap::serialize_changes() const

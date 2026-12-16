@@ -38,10 +38,11 @@
   - Done: files dragged into another split work exactly as within one (folder rows are targets; Ctrl copies, Shift moves). Verified on screen.
   - Done: the layout and each split's tabs are remembered (when Settings > When Dora starts is "Open the tabs from last time").
   - Design: https://claude.ai/artifact/GxTNBpj84ikN4MyrxRGdeQ
-  - Review: dragging tabs between splits by hand (my test harness moves the mouse in jumps, which picked the neighbouring tab).
+  - Confirmed by you: dragging tabs works.
 - Shortcuts need to be configurable.
   - Done: Settings > Shortcuts lists every command by group. Click a key, press the new one (Esc cancels, Backspace removes). A key taken from another command is reported. Reset all. Menus and tooltips show the current keys.
-  - Review: recording a key by hand (my harness's clicks moved focus out of the dialog).
+  - Confirmed by you: recording works. Dragging tabs works too.
+  - You asked for alternative keys (Search has Ctrl+F and Ctrl+E). Done: each key is its own chip; click one to change it, + to add another, Backspace while recording removes that key. Review: add a second key to a command.
 - Dora should reopen where (and on which screen) it was closed.
   - Done: position, size, screen and maximized state are saved on close and restored on start; a spot on a screen that is gone is ignored. Verified on screen.
 - Certificate in my name.

@@ -42,6 +42,9 @@ namespace dora::core
         // Gives `command` exactly this chord (or none, when `chord` is empty). A chord can run one
         // command only: another command that had it loses it; its id is returned.
         std::optional<std::wstring> assign(std::wstring const& command, std::optional<KeyChord> chord);
+        // One of a command's chords: replaces chord `index` (or adds one when index == count), or
+        // removes it when `chord` is empty. Same rule: another command that had the chord loses it.
+        std::optional<std::wstring> assign_at(std::wstring const& command, std::size_t index, std::optional<KeyChord> chord);
         void reset(); // back to the defaults
 
         const Bindings& bindings() const noexcept { return m_bindings; }

@@ -27,7 +27,13 @@ $msbuild = Join-Path $vsPath 'MSBuild\Current\Bin\MSBuild.exe'
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 & $msbuild "$root\Dora.sln" -t:$Target -p:Configuration=$Configuration -p:Platform=$Platform -m -nologo -v:minimal
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if ($LASTEXITCODE) {
+    # Parallel compiles each map the large precompiled header; when the PC is short of memory that
+    # fails (C3859/C1076). One compiler at a time still works.
+    Write-Host 'Build failed; trying again with one compiler process at a time.'
+    & $msbuild "$root\Dora.sln" -t:$Target -p:Configuration=$Configuration -p:Platform=$Platform -m:1 -p:CL_MPCount=1 -nologo -v:minimal
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+}
 
 if ($Test) {
     & "$root\bin\$Platform\$Configuration\Dora.Core.Tests\Dora.Core.Tests.exe"

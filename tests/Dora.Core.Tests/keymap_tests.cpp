@@ -68,3 +68,25 @@ TEST_CASE("damaged saved text is ignored piece by piece")
     CHECK(map.chords(L"split.right").empty()); // its only chord was invalid
     CHECK(map.chords(L"tab.close").size() == 2);
 }
+
+TEST_CASE("commands can have several keys, each changed on its own")
+{
+    auto map = sample();
+    // Add a second key, change the first, remove one.
+    CHECK_FALSE(map.assign_at(L"tab.new", 1, KeyChord{ 'N', ctrl }).has_value());
+    CHECK(map.chords(L"tab.new") == std::vector<KeyChord>{ { 'T', ctrl }, { 'N', ctrl } });
+    CHECK(map.assign_at(L"tab.new", 0, KeyChord{ 'W', ctrl }) == L"tab.close"); // taken from Close tab
+    CHECK(map.chords(L"tab.new") == std::vector<KeyChord>{ { 'W', ctrl }, { 'N', ctrl } });
+    CHECK(map.chords(L"tab.close") == std::vector<KeyChord>{ { 0x73, ctrl } });
+    map.assign_at(L"tab.new", 0, std::nullopt);
+    CHECK(map.chords(L"tab.new") == std::vector<KeyChord>{ { 'N', ctrl } });
+    // A key the command already has is not added twice.
+    map.assign_at(L"tab.new", 1, KeyChord{ 'N', ctrl });
+    CHECK(map.chords(L"tab.new").size() == 1);
+    // Round trip keeps all of them.
+    map.assign_at(L"split.close", 0, KeyChord{ 'Q', ctrl });
+    map.assign_at(L"split.close", 1, KeyChord{ 'Q', ctrl | shift });
+    auto restored = sample();
+    restored.apply_changes(map.serialize_changes());
+    CHECK(restored.chords(L"split.close") == std::vector<KeyChord>{ { 'Q', ctrl }, { 'Q', ctrl | shift } });
+}
