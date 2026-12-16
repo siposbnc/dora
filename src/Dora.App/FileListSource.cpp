@@ -90,7 +90,8 @@ namespace dora::app
         {
             const auto& entry = (*m_entries)[index];
             auto item = make_self<winrt::Dora::implementation::FileItem>(entry, m_now,
-                                                                         entry.is_directory() ? m_folderBrush : m_fileBrush);
+                                                                         entry.is_directory() ? m_folderBrush : m_fileBrush,
+                                                                         m_showExtensions);
             if (!entry.is_directory())
             {
                 // Real icon from the cache, or later: the row shows its glyph until then.

@@ -37,6 +37,9 @@ namespace dora::app
         // pass none to hide all). Applies to existing rows and to rows created later.
         void SetCheckedRanges(std::vector<std::pair<std::int32_t, std::int32_t>> ranges);
 
+        // File extensions on/off (takes effect at the next Reset).
+        void SetShowExtensions(bool show) noexcept { m_showExtensions = show; }
+
         // Row that shows the keyboard-cursor outline (-1 = none).
         void SetCursor(std::int32_t index);
 
@@ -69,6 +72,7 @@ namespace dora::app
         std::vector<IInspectable> m_items;     // lazily created row objects, same indices as m_entries
         std::vector<std::pair<std::int32_t, std::int32_t>> m_checked;
         std::int32_t m_cursor = -1;
+        bool m_showExtensions = true;
         bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
         winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };

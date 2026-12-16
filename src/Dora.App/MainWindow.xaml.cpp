@@ -9,6 +9,7 @@
 #include "dora/core/enumerate.h"
 #include "dora/core/format.h"
 #include "dora/core/path_search.h"
+#include "dora/core/search.h"
 
 #include <algorithm>
 #include <functional>
@@ -196,6 +197,7 @@ namespace winrt::Dora::implementation
         m_source = make_self<app::FileListSource>(hwnd && ::GetDpiForWindow(hwnd) > 96);
         FileList().ItemsSource(m_source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
+        LoadSettings();
         BuildPlaces();
         LoadDrivesAsync();
 
@@ -706,6 +708,9 @@ namespace winrt::Dora::implementation
             tab.forward.clear();
         }
         tab.watcher.reset(); // stop watching the folder we are leaving
+        tab.filter.clear();
+        tab.search.clear();
+        FilterBox().Text(L"");
         tab.path = std::move(path);
         tab.select_after_load = std::move(select_name);
         tab.first_visible = 0;
@@ -777,6 +782,10 @@ namespace winrt::Dora::implementation
         const auto path = tab->path;
         const auto start = tab->load_start;
         const bool silent = tab->silent;
+        const auto search = tab->search;
+        core::EnumerateOptions options;
+        options.include_hidden = m_showHidden;
+        options.include_system = m_showSystem;
 
         co_await resume_background();
 
@@ -784,7 +793,6 @@ namespace winrt::Dora::implementation
         all.reserve(256);
         auto last_publish = start;
         bool published = false;
-        core::EnumerateOptions options;
         auto publish_partial = [&] {
             auto partial = std::make_shared<app::EntryList>(all);
             core::sort_entries(*partial, order);
@@ -792,7 +800,7 @@ namespace winrt::Dora::implementation
                 if (auto self = weak.get(); self && tab->generation == generation) self->PublishSnapshot(tab, partial, false);
             });
         };
-        const auto result = core::enumerate_directory(path, options, stop, [&](std::span<const core::FileEntry> batch) {
+        auto on_batch = [&](std::span<const core::FileEntry> batch) {
             all.insert(all.end(), batch.begin(), batch.end());
             const auto now = clock::now();
             if (silent) return; // a refresh replaces the rows once, when complete
@@ -805,12 +813,33 @@ namespace winrt::Dora::implementation
                 last_publish = now;
                 publish_partial();
             }
-            else if (now - start > std::chrono::milliseconds(500) && now - last_publish > std::chrono::milliseconds(750))
+            else if (now - start > std::chrono::milliseconds(search.empty() ? 500 : 0) &&
+                     now - last_publish > std::chrono::milliseconds(search.empty() ? 750 : 300))
             {
+                // Searches always stream (results appear while it keeps looking).
                 last_publish = now;
                 publish_partial();
             }
-        });
+        };
+        core::EnumerateResult result;
+        if (search.empty()) result = core::enumerate_directory(path, options, stop, on_batch);
+        else
+        {
+            core::SearchOptions search_options;
+            search_options.include_hidden = options.include_hidden;
+            search_options.include_system = options.include_system;
+            result = core::search_tree(path, search, search_options, stop, on_batch);
+        }
+        // Free space for the footer (local drives only: asking a network drive can hang).
+        std::wstring free_text;
+        if (path.size() >= 2 && path[1] == L':')
+        {
+            const std::wstring root = path.substr(0, 2) + L"\\";
+            const UINT type = ::GetDriveTypeW(root.c_str());
+            ULARGE_INTEGER free_bytes{};
+            if ((type == DRIVE_FIXED || type == DRIVE_REMOVABLE) && ::GetDiskFreeSpaceExW(root.c_str(), &free_bytes, nullptr, nullptr))
+                free_text = path.substr(0, 2) + L" " + core::format_size(free_bytes.QuadPart) + L" free";
+        }
         const auto enumerated = clock::now();
         if (result.cancelled) co_return;
 
@@ -823,9 +852,12 @@ namespace winrt::Dora::implementation
         if (!self || tab->generation != generation) co_return;
 
         tab->error = snapshot->empty() ? result.error : 0;
+        tab->free_text = free_text;
         self->PublishSnapshot(tab, snapshot, true, silent);
         const auto shown = clock::now();
-        if (tab->error == 0) self->WatchTab(tab);
+        if (tab->error == 0 && search.empty()) self->WatchTab(tab);
+        if (!search.empty() && snapshot->empty() && tab->error == 0 && tab == self->m_active)
+            self->ShowMessage(L"Nothing found for \u201C" + search + L"\u201D here or below.");
 
         if (silent)
         {
@@ -849,7 +881,7 @@ namespace winrt::Dora::implementation
             wchar_t timing[160];
             std::swprintf(timing, std::size(timing), L"listed in %.0f ms · sorted %.0f ms · on screen %.0f ms",
                           ms(enumerated - start), ms(sorted - enumerated), ms(shown - start));
-            tab->timing = timing;
+            tab->timing = free_text.empty() ? std::wstring{ timing } : free_text + L"  ·  " + timing;
         }
         if (tab == self->m_active)
         {
@@ -910,7 +942,7 @@ namespace winrt::Dora::implementation
 
             tab->entries = std::move(snapshot);
             tab->loaded = true;
-            m_source->Reset(tab->entries, tab->path);
+            m_source->Reset(VisibleEntries(*tab), tab->path);
             ShowMessage(tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
 
             std::sort(selected.begin(), selected.end());
@@ -957,7 +989,7 @@ namespace winrt::Dora::implementation
         }
         if (tab != m_active) return; // shown when the tab is selected
 
-        m_source->Reset(tab->entries, tab->path);
+        m_source->Reset(VisibleEntries(*tab), tab->path);
         ShowMessage(complete && tab->entries->empty() && tab->error == 0 ? L"This folder is empty." : L"");
         UpdateCounts();
         if (complete && !tab->select_after_load.empty())
@@ -972,7 +1004,10 @@ namespace winrt::Dora::implementation
     void MainWindow::ShowActiveTab()
     {
         auto& tab = *m_active;
-        m_source->Reset(tab.entries, tab.path);
+        FilterBox().Text(tab.search.empty() ? tab.filter : tab.search);
+        SubfoldersToggle().IsChecked(!tab.search.empty());
+        m_source->SetShowExtensions(m_showExtensions);
+        m_source->Reset(VisibleEntries(tab), tab.path);
         UpdateHeader();
         UpdateSortArrows();
         UpdateCounts();
@@ -2721,5 +2756,197 @@ namespace winrt::Dora::implementation
         // An empty ListView cannot hold focus; the sink keeps keys (Backspace, Left) working.
         if (m_source && m_source->Size() == 0) FocusSink().Focus(FocusState::Programmatic);
         else FileList().Focus(FocusState::Programmatic);
+    }
+
+    // ---- filter, search, view options ----------------------------------------------------------
+
+    app::EntrySnapshot MainWindow::VisibleEntries(TabState& tab)
+    {
+        if (!tab.entries) return std::make_shared<const app::EntryList>();
+        if (tab.filter.empty() || !tab.search.empty()) return tab.entries;
+        if (tab.filtered && tab.filtered_from == tab.entries && tab.filtered_text == tab.filter) return tab.filtered;
+        auto filtered = std::make_shared<app::EntryList>();
+        for (auto const& e : *tab.entries)
+        {
+            if (core::name_matches(e.name, tab.filter)) filtered->push_back(e);
+        }
+        tab.filtered = filtered;
+        tab.filtered_from = tab.entries;
+        tab.filtered_text = tab.filter;
+        return tab.filtered;
+    }
+
+    void MainWindow::ApplyFilter()
+    {
+        if (!m_active) return;
+        auto& tab = *m_active;
+        m_source->Reset(VisibleEntries(tab), tab.path);
+        const bool none = tab.loaded && m_source->Size() == 0;
+        if (!tab.filter.empty() && none && tab.entries && !tab.entries->empty())
+            ShowMessage(L"Nothing here matches \u201C" + tab.filter + L"\u201D.");
+        else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
+        UpdateCounts();
+    }
+
+    void MainWindow::OnFilterTextChanged(IInspectable const&, TextChangedEventArgs const&)
+    {
+        if (!m_active) return;
+        std::wstring text{ FilterBox().Text() };
+        // With "Subfolders" on, typing only edits the query; Enter runs the search.
+        if (SubfoldersToggle().IsChecked().Value()) return;
+        if (!m_active->search.empty()) return;
+        if (text == m_active->filter) return;
+        m_active->filter = std::move(text);
+        ApplyFilter();
+    }
+
+    void MainWindow::OnFilterKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
+    {
+        using Windows::System::VirtualKey;
+        if (!m_active) return;
+        switch (args.Key())
+        {
+        case VirtualKey::Escape:
+            // Esc: clear the filter / leave the search, back to the list.
+            FilterBox().Text(L"");
+            if (!m_active->search.empty()) EndSearch();
+            else
+            {
+                m_active->filter.clear();
+                ApplyFilter();
+            }
+            FocusList();
+            args.Handled(true);
+            break;
+        case VirtualKey::Enter:
+            if (SubfoldersToggle().IsChecked().Value())
+            {
+                std::wstring pattern{ FilterBox().Text() };
+                if (!pattern.empty()) StartSearch(std::move(pattern));
+            }
+            else
+            {
+                FocusList();
+                if (m_source->Size() > 0 && FileList().SelectedRanges().Size() == 0) FileList().SelectedIndex(0);
+            }
+            args.Handled(true);
+            break;
+        case VirtualKey::Down:
+            FocusList();
+            if (m_source->Size() > 0 && FileList().SelectedRanges().Size() == 0) FileList().SelectedIndex(0);
+            args.Handled(true);
+            break;
+        default: break;
+        }
+    }
+
+    void MainWindow::OnSubfoldersToggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_active) return;
+        const bool on = SubfoldersToggle().IsChecked().Value();
+        std::wstring text{ FilterBox().Text() };
+        if (on)
+        {
+            // Switch from filtering to searching below this folder.
+            m_active->filter.clear();
+            ApplyFilter();
+            if (!text.empty()) StartSearch(std::move(text));
+            else FilterBox().Focus(FocusState::Programmatic);
+        }
+        else
+        {
+            if (!m_active->search.empty()) EndSearch();
+            m_active->filter = std::move(text);
+            ApplyFilter();
+        }
+    }
+
+    void MainWindow::StartSearch(std::wstring pattern)
+    {
+        if (!m_active) return;
+        m_active->watcher.reset(); // results do not live-update
+        m_active->search = std::move(pattern);
+        m_active->filter.clear();
+        m_active->stale = true;
+        FileList().Opacity(0.4);
+        StartLoad(m_active);
+        FocusList();
+    }
+
+    void MainWindow::EndSearch()
+    {
+        if (!m_active || m_active->search.empty()) return;
+        m_active->search.clear();
+        SubfoldersToggle().IsChecked(false);
+        StartLoad(m_active); // back to the plain folder listing
+    }
+
+    void MainWindow::OnFindAccelerator(Accelerator const&, AcceleratorArgs const& args)
+    {
+        FilterBox().Focus(FocusState::Programmatic);
+        FilterBox().SelectAll();
+        args.Handled(true);
+    }
+
+    void MainWindow::OnNewFolderClick(IInspectable const&, RoutedEventArgs const&) { CreateNewItem(true); }
+    void MainWindow::OnNewTextFileClick(IInspectable const&, RoutedEventArgs const&) { CreateNewItem(false); }
+
+    void MainWindow::OnViewOptionClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        const bool hidden = ShowHiddenItem().IsChecked();
+        const bool system = ShowSystemItem().IsChecked();
+        const bool extensions = ShowExtensionsItem().IsChecked();
+        const bool relist = hidden != m_showHidden || system != m_showSystem;
+        m_showHidden = hidden;
+        m_showSystem = system;
+        m_showExtensions = extensions;
+        SaveSettings();
+        m_source->SetShowExtensions(m_showExtensions);
+        if (relist)
+        {
+            // Hidden/system files change what is listed: reload open tabs (others reload when shown).
+            for (auto const& tab : m_tabs)
+            {
+                if (tab == m_active) StartLoad(tab);
+                else tab->generation = 0;
+            }
+        }
+        else ApplyFilter(); // only the names' look changed
+    }
+
+    void MainWindow::LoadSettings()
+    {
+        try
+        {
+            auto values = Windows::Storage::ApplicationData::Current().LocalSettings().Values();
+            auto read = [&](wchar_t const* key, bool fallback) {
+                auto v = values.TryLookup(key);
+                return v ? unbox_value<bool>(v) : fallback;
+            };
+            m_showHidden = read(L"showHidden", false);
+            m_showSystem = read(L"showSystem", false);
+            m_showExtensions = read(L"showExtensions", true);
+        }
+        catch (...)
+        {
+        }
+        ShowHiddenItem().IsChecked(m_showHidden);
+        ShowSystemItem().IsChecked(m_showSystem);
+        ShowExtensionsItem().IsChecked(m_showExtensions);
+        m_source->SetShowExtensions(m_showExtensions);
+    }
+
+    void MainWindow::SaveSettings()
+    {
+        try
+        {
+            auto values = Windows::Storage::ApplicationData::Current().LocalSettings().Values();
+            values.Insert(L"showHidden", box_value(m_showHidden));
+            values.Insert(L"showSystem", box_value(m_showSystem));
+            values.Insert(L"showExtensions", box_value(m_showExtensions));
+        }
+        catch (...)
+        {
+        }
     }
 }

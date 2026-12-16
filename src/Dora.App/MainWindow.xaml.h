@@ -45,6 +45,14 @@ namespace winrt::Dora::implementation
         bool stale = false;  // list still shows the previous folder while the new one loads (dimmed)
         bool silent = false; // current load is a live-update refresh: no dimming/spinner, keep selection
 
+        // Filter (as you type, this folder) and search (this folder and below, Enter with Subfolders on)
+        std::wstring filter;
+        std::wstring search;
+        ::dora::app::EntrySnapshot filtered;        // cache: entries filtered by iltered_text
+        ::dora::app::EntrySnapshot filtered_from;
+        std::wstring filtered_text;
+        std::wstring free_text;                     // "126 GB free" for the footer
+
         // Live updates: watches watched_path while the tab shows it.
         std::unique_ptr<::dora::core::DirectoryWatcher> watcher;
         std::wstring watched_path;
@@ -80,6 +88,12 @@ namespace winrt::Dora::implementation
         void OnListDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnPathBoxKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnPathBoxLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnFilterTextChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+        void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+        void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnViewOptionClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnNewFolderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnNewTextFileClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnPathTextChanged(Microsoft::UI::Xaml::Controls::AutoSuggestBox const&, Microsoft::UI::Xaml::Controls::AutoSuggestBoxTextChangedEventArgs const&);
         void OnPathQuerySubmitted(Microsoft::UI::Xaml::Controls::AutoSuggestBox const&, Microsoft::UI::Xaml::Controls::AutoSuggestBoxQuerySubmittedEventArgs const&);
         void OnPathAreaTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
@@ -106,6 +120,7 @@ namespace winrt::Dora::implementation
         void OnNextTabAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnPreviousTabAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnTabNumberAccelerator(Accelerator const&, AcceleratorArgs const&);
+        void OnFindAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnCopyAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnCutAccelerator(Accelerator const&, AcceleratorArgs const&);
         void OnPasteAccelerator(Accelerator const&, AcceleratorArgs const&);
@@ -214,6 +229,12 @@ namespace winrt::Dora::implementation
         void GoForward();
         void GoUp();
         void FocusList();
+        ::dora::app::EntrySnapshot VisibleEntries(TabState& tab);
+        void ApplyFilter();
+        void StartSearch(std::wstring pattern);
+        void EndSearch();
+        void LoadSettings();
+        void SaveSettings();
         fire_and_forget SuggestPathsAsync(std::wstring text, bool navigate_to_best);
         void ShowPathBox();
         void HidePathBox();
@@ -221,6 +242,9 @@ namespace winrt::Dora::implementation
 
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         HWND m_hwnd = nullptr;
+        bool m_showHidden = false;      // view options (saved in LocalSettings)
+        bool m_showSystem = false;
+        bool m_showExtensions = true;
 
         // Address box suggestions
         struct FolderCache

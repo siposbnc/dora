@@ -6,6 +6,7 @@ namespace Dora
     {
         String Stem{ get; };
         String Extension{ get; };
+        String Location{ get; };        // search results: the sub-folder it was found in
         String Modified{ get; };
         String Size{ get; };
         String Glyph{ get; };

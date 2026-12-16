@@ -20,6 +20,8 @@
             <KeyboardAccelerator Key="F5" Invoked="OnRefreshAccelerator" />
             <KeyboardAccelerator Key="L" Modifiers="Control" Invoked="OnEditPathAccelerator" />
             <KeyboardAccelerator Key="D" Modifiers="Menu" Invoked="OnEditPathAccelerator" />
+            <KeyboardAccelerator Key="F" Modifiers="Control" Invoked="OnFindAccelerator" />
+            <KeyboardAccelerator Key="E" Modifiers="Control" Invoked="OnFindAccelerator" />
             <KeyboardAccelerator Key="T" Modifiers="Control" Invoked="OnNewTabAccelerator" />
             <KeyboardAccelerator Key="W" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
             <KeyboardAccelerator Key="F4" Modifiers="Control" Invoked="OnCloseTabAccelerator" />
@@ -122,6 +124,8 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                         <Button x:Name="BackButton" Style="{StaticResource DoraQuietButton}" Width="32" Padding="0"
@@ -148,6 +152,60 @@
                                         UpdateTextOnSelect="True" MaxSuggestionListHeight="360"
                                         PlaceholderText="A path, or words: d dev dora" />
                     </Grid>
+
+                    <!-- Search: filters this folder as you type; with "Subfolders" on, Enter searches below it. -->
+                    <Grid x:Name="SearchArea" Grid.Column="2" Width="300" Height="36" CornerRadius="10" Padding="12,0,4,0"
+                          ColumnSpacing="8" Background="{StaticResource DoraRaisedBrush}" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Center" />
+                        <TextBox x:Name="FilterBox" Grid.Column="1" VerticalAlignment="Center" BorderThickness="0" Padding="0,5,0,5"
+                                 MinHeight="0" Background="Transparent" PlaceholderText="Search   Ctrl F"
+                                 TextChanged="OnFilterTextChanged" PreviewKeyDown="OnFilterKeyDown">
+                            <TextBox.Resources>
+                                <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                            </TextBox.Resources>
+                        </TextBox>
+                        <ToggleButton x:Name="SubfoldersToggle" Grid.Column="2" Height="28" Padding="8,0" CornerRadius="7"
+                                      FontSize="12" Content="Subfolders" Click="OnSubfoldersToggled"
+                                      ToolTipService.ToolTip="Search this folder and everything below it (Enter)" />
+                    </Grid>
+
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
+                                HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
+                                Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="New">
+                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="New folder" KeyboardAcceleratorTextOverride="Ctrl+Shift+N" Click="OnNewFolderClick">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                    <MenuFlyoutItem Text="New text document" Click="OnNewTextFileClick">
+                                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon>
+                                    </MenuFlyoutItem>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Style="{StaticResource DoraQuietButton}" Width="36" Height="36" Padding="0"
+                                HorizontalContentAlignment="Center" Background="{StaticResource DoraRaisedBrush}"
+                                Foreground="{StaticResource DoraTextBrush}" ToolTipService.ToolTip="View and more">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
+                                    <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
+                                    <ToggleMenuFlyoutItem x:Name="ShowExtensionsItem" Text="Show file extensions" IsChecked="True" Click="OnViewOptionClick" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
                 </Grid>
 
                 <!-- Column labels (click to sort) -->
@@ -256,7 +314,7 @@
                                     </Grid>
                                     <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                                Foreground="{StaticResource DoraTextBrush}">
-                                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
+                                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
                                     </TextBlock>
                                 </Grid>
                                 <TextBlock Grid.Column="1" Text="{x:Bind Modified}" FontSize="12" VerticalAlignment="Center"

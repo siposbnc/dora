@@ -41,13 +41,20 @@ namespace winrt::Dora::implementation
     }
 
     FileItem::FileItem(::dora::core::FileEntry const& entry, std::int64_t now_ticks,
-                       Microsoft::UI::Xaml::Media::Brush const& icon_brush)
+                       Microsoft::UI::Xaml::Media::Brush const& icon_brush, bool show_extension)
         : m_iconBrush(icon_brush)
     {
-        const std::wstring_view name{ entry.name };
+        std::wstring_view name{ entry.name };
+        // Search results carry a relative path ("sub\deeper\file.txt"): show the name, and the
+        // folder it is in after it.
+        if (const auto slash = name.find_last_of(L'\\'); slash != std::wstring_view::npos)
+        {
+            m_location = hstring{ L"   in " + std::wstring{ name.substr(0, slash) } };
+            name = name.substr(slash + 1);
+        }
         const auto ext = entry.is_directory() ? std::wstring_view{} : ::dora::core::extension_of(name);
         m_stem = hstring{ name.substr(0, name.size() - ext.size()) };
-        m_extension = hstring{ ext };
+        m_extension = show_extension ? hstring{ ext } : hstring{};
         m_modified = hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
         m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
         m_glyph = GlyphFor(entry);
