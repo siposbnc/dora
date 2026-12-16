@@ -158,6 +158,11 @@ namespace winrt::Dora::implementation
         using TabPtr = std::shared_ptr<TabState>;
 
         void ConfigureWindow();
+        void RestorePlacement();  // where (and on which screen) Dora was last closed
+        void SavePlacement();
+    public:
+        void ShowRestored();      // after Activate: maximize if Dora was closed maximized
+    private:
         void BuildPlaces();
         fire_and_forget LoadDrivesAsync();
 
@@ -307,6 +312,7 @@ namespace winrt::Dora::implementation
 
         Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         HWND m_hwnd = nullptr;
+        bool m_startMaximized = false;
         bool m_showHidden = false;      // view options (saved in LocalSettings)
         bool m_showSystem = false;
         bool m_showExtensions = true;

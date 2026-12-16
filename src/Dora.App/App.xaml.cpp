@@ -31,6 +31,7 @@ namespace winrt::Dora::implementation
     {
         m_window = make<MainWindow>();
         m_window.Activate();
+        get_self<MainWindow>(m_window.as<winrt::Dora::MainWindow>())->ShowRestored(); // maximized again if it was
         ::dora::app::diag::Reinstall(); // after XAML has set up its own handlers
     }
 }

@@ -203,10 +203,74 @@ namespace winrt::Dora::implementation
         }
 
         Closed([this](auto&&, auto&&) {
+            SavePlacement();
             for (auto const& tab : m_tabs) tab->stop.request_stop();
             if (m_log) std::fclose(m_log);
             m_log = nullptr;
         });
+    }
+
+    // ---- window placement ----------------------------------------------------------------------
+    //
+    // Saved when the window closes (the normal rectangle, in screen pixels, plus whether it was
+    // maximized) and put back at start-up, so Dora reopens where it was closed, on that screen.
+    // A position that no longer lands on a screen (monitor unplugged, resolution changed) is
+    // ignored and Windows picks the place as before.
+
+    void MainWindow::SavePlacement()
+    {
+        if (!m_hwnd) return;
+        WINDOWPLACEMENT wp{ sizeof(wp) };
+        if (!::GetWindowPlacement(m_hwnd, &wp)) return;
+        const auto& r = wp.rcNormalPosition;
+        const bool maximized = wp.showCmd == SW_SHOWMAXIMIZED || (wp.flags & WPF_RESTORETOMAXIMIZED) != 0;
+        wchar_t text[96];
+        swprintf_s(text, L"%ld,%ld,%ld,%ld,%d", r.left, r.top, r.right, r.bottom, maximized ? 1 : 0);
+        try
+        {
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"windowPlacement", box_value(hstring{ text }));
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void MainWindow::RestorePlacement()
+    {
+        if (!m_hwnd) return;
+        std::wstring text;
+        try
+        {
+            if (auto value = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"windowPlacement"))
+                text = unbox_value<hstring>(value).c_str();
+        }
+        catch (...)
+        {
+            return;
+        }
+        RECT r{};
+        int maximized = 0;
+        if (text.empty() || swscanf_s(text.c_str(), L"%ld,%ld,%ld,%ld,%d", &r.left, &r.top, &r.right, &r.bottom, &maximized) != 5) return;
+        if (r.right - r.left < 200 || r.bottom - r.top < 150) return;
+        // The title bar must be on a screen that still exists, or the window could not be grabbed.
+        const POINT grab{ r.left + std::min<LONG>(120, (r.right - r.left) / 2), r.top + 12 };
+        if (!::MonitorFromPoint(grab, MONITOR_DEFAULTTONULL)) return;
+
+        WINDOWPLACEMENT wp{ sizeof(wp) };
+        ::GetWindowPlacement(m_hwnd, &wp);
+        wp.flags = 0;
+        wp.showCmd = SW_HIDE; // the window is shown later by Activate
+        wp.rcNormalPosition = r;
+        // Twice: the first move may cross to a screen with another DPI, which rescales the window;
+        // the second puts the size back to the saved one at that screen's DPI.
+        ::SetWindowPlacement(m_hwnd, &wp);
+        ::SetWindowPlacement(m_hwnd, &wp);
+        m_startMaximized = maximized != 0;
+    }
+
+    void MainWindow::ShowRestored()
+    {
+        if (m_startMaximized && m_hwnd) ::ShowWindow(m_hwnd, SW_MAXIMIZE);
     }
 
     void MainWindow::InitializeComponent()
@@ -407,6 +471,7 @@ namespace winrt::Dora::implementation
         m_hwnd = hwnd;
         const UINT dpi = hwnd ? ::GetDpiForWindow(hwnd) : 96;
         AppWindow().Resize({ ::MulDiv(1360, static_cast<int>(dpi), 96), ::MulDiv(860, static_cast<int>(dpi), 96) });
+        RestorePlacement();
 
         // Keep tabs out from under the caption buttons.
         const double scale = dpi / 96.0;
