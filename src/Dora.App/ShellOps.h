@@ -63,4 +63,13 @@ namespace dora::app::shell
     // empty on failure. Blocking file I/O: call from a background thread.
     std::wstring CreateNewFolder(std::wstring const& folder);
     std::wstring CreateNewTextFile(std::wstring const& folder);
+
+    // Undo / redo of Dora's own file actions (rename, move, copy, new item, delete to the
+    // Recycle Bin), newest first, shared by every window of this process. Each runs on its own
+    // thread; Windows shows its usual dialogs (conflicts, progress).
+    void Undo(HWND owner);
+    void Redo(HWND owner);
+    // "Undo rename", "Redo move (3 items)"; empty when there is nothing (or one is running).
+    std::wstring NextUndo();
+    std::wstring NextRedo();
 }

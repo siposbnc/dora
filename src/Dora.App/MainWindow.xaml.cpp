@@ -13,6 +13,7 @@
 #include "Places.h"
 #include "Diagnostics.h"
 #include "ThumbnailHost.h"
+#include <limits>
 
 #include <winternl.h>
 #include <cfapi.h>
@@ -2560,6 +2561,10 @@ namespace winrt::Dora::implementation
         const auto folder = m_active->path;
         add(items, L"New folder", L"\uE8F4", KeysText(L"file.newFolder").c_str(), [](MainWindow& w) { w.CreateNewItem(true); });
         if (app::shell::CanPaste()) add(items, L"Paste", L"\uE77F", KeysText(L"file.paste").c_str(), [](MainWindow& w) { w.PasteHere(); });
+        if (const auto undo = app::shell::NextUndo(); !undo.empty())
+            add(items, undo.c_str(), L"\uE7A7", KeysText(L"file.undo").c_str(), [](MainWindow& w) { app::shell::Undo(w.m_hwnd); });
+        if (const auto redo = app::shell::NextRedo(); !redo.empty())
+            add(items, redo.c_str(), L"\uE7A6", KeysText(L"file.redo").c_str(), [](MainWindow& w) { app::shell::Redo(w.m_hwnd); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Open in Terminal", L"\uE756", nullptr, [folder](MainWindow&) { app::shell::OpenTerminal(folder); });
         add(items, L"Copy path", L"\uE71B", nullptr, [folder](MainWindow&) {
@@ -2637,6 +2642,7 @@ namespace winrt::Dora::implementation
     void MainWindow::CopySelection(bool cut)
     {
         if (InPlace()) return;
+        if (cut) StopLivePreview(P()); // a preview handler may hold the file open
         auto names = SelectedNames();
         if (names.empty()) return;
         auto still_there = app::shell::CopyToClipboard(m_hwnd, m_active->path, names, cut);
@@ -2685,6 +2691,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::DeleteSelection(bool permanent)
     {
+        StopLivePreview(P()); // a preview handler may hold the file open
         if (InPlace())
         {
             // In the Recycle Bin, Delete removes items for good (Windows asks first).
@@ -3917,6 +3924,7 @@ namespace winrt::Dora::implementation
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             m_pinnedFolded = read(L"pinnedFolded", false);
             m_detailsPanel = read(L"detailsPanel", false);
+            m_detailsWidth = std::clamp(read_int(L"detailsWidth", 300), 240, 900);
             m_drivesFolded = read(L"drivesFolded", false);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
@@ -4050,8 +4058,10 @@ namespace winrt::Dora::implementation
             auto& p = *pane;
             // Only where there is room for it next to the list.
             const double width = p.Card.ActualWidth();
-            p.detailsShown = m_detailsPanel && (width <= 0 || width >= 900);
+            p.detailsShown = m_detailsPanel && (width <= 0 || width >= 600 + m_detailsWidth);
+            p.DetailsPanel.Width(m_detailsWidth);
             p.DetailsPanel.Visibility(p.detailsShown ? Visibility::Visible : Visibility::Collapsed);
+            if (!p.detailsShown) StopLivePreview(p);
             p.DetailsToggle.Background(dora_brush(m_detailsPanel ? L"DoraAccentFillBrush" : L"DoraClearBrush"));
             p.DetailsToggleIcon.Stroke(dora_brush(m_detailsPanel ? L"DoraAccentBrush" : L"DoraMutedBrush"));
             const auto keys = KeysText(L"view.detailsPanel");
@@ -4083,6 +4093,24 @@ namespace winrt::Dora::implementation
         const auto generation = ++pane.detailsGeneration;
         const auto now = core::now_ticks();
         auto picked = SelectedEntries();
+        std::wstring live; // a file to show with its Windows preview handler
+        struct Finish // on every way out: start or stop the live preview
+        {
+            MainWindow& w;
+            Pane& pane;
+            std::wstring& live;
+            ~Finish()
+            {
+                try
+                {
+                    if (live.empty()) w.StopLivePreview(pane);
+                    else w.StartLivePreview(pane, live);
+                }
+                catch (...) // never out of a destructor
+                {
+                }
+            }
+        } finish{ *this, pane, live };
 
         pane.DetailsImage.Source(nullptr);
         pane.DetailsTextScroll.Visibility(Visibility::Collapsed);
@@ -4204,7 +4232,11 @@ namespace winrt::Dora::implementation
         constexpr std::uint32_t offline = 0x1000;
         if (e.is_online_only() || (e.attributes & offline)) return; // never download a file to preview it
         const bool text = !e.is_directory() && e.size <= 8u * 1024 * 1024 && is_text_file(name);
-        LoadDetailsPreviewAsync(pane.id, generation, join(m_active->path, e.name), e.is_directory(), text);
+        const auto path = join(m_active->path, e.name);
+        // Documents (PDF, Office, fonts...): Windows' own preview, as in Explorer's preview pane.
+        // Text keeps Dora's quicker text view. The thumbnail below shows until it is ready.
+        if (!e.is_directory() && !text && app::PreviewHost::CanPreview(name)) live = path;
+        LoadDetailsPreviewAsync(pane.id, generation, path, e.is_directory(), text);
     }
 
     fire_and_forget MainWindow::LoadDetailsPreviewAsync(std::uint32_t pane_id, std::uint64_t generation, std::wstring path, bool folder, bool text)
@@ -4276,6 +4308,199 @@ namespace winrt::Dora::implementation
             });
     }
 
+    // ---- live preview in the details panel (design system: DetailsPanel) -----------------------------
+
+    void MainWindow::SetPreviewTall(Pane& pane, bool tall)
+    {
+        if (tall == pane.previewTall) return;
+        pane.previewTall = tall;
+        auto rows = pane.DetailsPanel.RowDefinitions();
+        rows.GetAt(0).Height(tall ? GridLength{ 1, GridUnitType::Star } : GridLength{ 0, GridUnitType::Auto });
+        rows.GetAt(1).Height(tall ? GridLength{ 0, GridUnitType::Auto } : GridLength{ 1, GridUnitType::Star });
+        pane.DetailsInfo.MaxHeight(tall ? 260.0 : std::numeric_limits<double>::infinity());
+        pane.DetailsPreview.Height(tall ? std::numeric_limits<double>::quiet_NaN() : 176.0);
+    }
+
+    RECT MainWindow::PreviewBounds(Pane& pane)
+    {
+        RECT rect{};
+        auto root = Root().XamlRoot();
+        if (!root || pane.DetailsPreview.Visibility() != Visibility::Visible) return rect;
+        const double scale = root.RasterizationScale();
+        const auto origin = pane.DetailsPreview.TransformToVisual(nullptr).TransformPoint({ 0, 0 });
+        const auto size = pane.DetailsPreview.ActualSize();
+        rect.left = static_cast<LONG>(std::lround(origin.X * scale));
+        rect.top = static_cast<LONG>(std::lround(origin.Y * scale));
+        rect.right = static_cast<LONG>(std::lround((origin.X + size.x) * scale));
+        rect.bottom = static_cast<LONG>(std::lround((origin.Y + size.y) * scale));
+        return rect;
+    }
+
+    void MainWindow::StartLivePreview(Pane& pane, std::wstring const& path)
+    {
+        if (pane.preview && pane.preview->Active() && same_path(pane.previewPath, path)) return; // already showing it
+        if (!pane.preview)
+        {
+            pane.preview = std::make_unique<app::PreviewHost>(
+                m_hwnd, [weak = get_weak(), dispatcher = m_dispatcher, id = pane.id](std::uint64_t generation, bool ok) {
+                    dispatcher.TryEnqueue([weak, id, generation, ok]() {
+                        auto self = weak.get();
+                        if (!self) return;
+                        auto* p = self->PaneById(id);
+                        if (!p || !p->preview || p->previewGeneration != generation) return;
+                        if (ok)
+                        {
+                            p->preview->Move(self->PreviewBounds(*p));
+                            p->preview->Reveal(generation);
+                        }
+                        else
+                        {
+                            self->StopLivePreview(*p); // the thumbnail stays
+                        }
+                    });
+                });
+        }
+        SetPreviewTall(pane, true);
+        pane.DetailsPanel.UpdateLayout(); // the block's new size, for the preview window
+        auto color = [](Media::Brush const& brush, COLORREF fallback) {
+            if (auto solid = brush.try_as<Media::SolidColorBrush>())
+            {
+                const auto c = solid.Color();
+                return RGB(c.R, c.G, c.B);
+            }
+            return fallback;
+        };
+        const COLORREF background = color(pane.DetailsPreview.Background(), RGB(35, 35, 40));
+        const COLORREF text = color(pane.DetailsName.Foreground(), RGB(236, 236, 238));
+        double scale = 1.0;
+        if (auto root = Root().XamlRoot()) scale = root.RasterizationScale();
+        pane.previewPath = path;
+        pane.previewGeneration = pane.preview->Show(path, PreviewBounds(pane), background, text, static_cast<int>(std::lround(12 * scale)));
+        if (!m_previewTimer)
+        {
+            m_previewTimer = m_dispatcher.CreateTimer();
+            m_previewTimer.Interval(std::chrono::milliseconds(100));
+            m_previewTimer.Tick([weak = get_weak()](auto&&, auto&&) {
+                if (auto self = weak.get()) self->SyncPreviews();
+            });
+        }
+        m_previewTimer.Start();
+    }
+
+    void MainWindow::StopLivePreview(Pane& pane)
+    {
+        if (pane.preview) pane.preview->Clear();
+        pane.previewPath.clear();
+        pane.previewGeneration = 0;
+        SetPreviewTall(pane, false);
+    }
+
+    // Keeps each preview window on its block (the panel moves with resizes, splits, scrolling of
+    // the window layout) and out of the way of menus, tooltips and dialogs drawn over it: XAML
+    // cannot draw above a window.
+    void MainWindow::SyncPreviews()
+    {
+        bool any = false;
+        auto root = Root().XamlRoot();
+        for (auto& [id, p] : m_panes)
+        {
+            if (!p->preview || !p->preview->Active()) continue;
+            any = true;
+            const auto bounds = PreviewBounds(*p);
+            p->preview->Move(bounds);
+            bool covered = m_dialogOpen;
+            if (!covered && root)
+            {
+                const double scale = root.RasterizationScale();
+                for (auto const& popup : Media::VisualTreeHelper::GetOpenPopupsForXamlRoot(root))
+                {
+                    auto child = popup.Child().try_as<FrameworkElement>();
+                    if (!child) continue;
+                    try
+                    {
+                        const auto at = child.TransformToVisual(nullptr).TransformPoint({ 0, 0 });
+                        const auto size = child.ActualSize();
+                        RECT area{ static_cast<LONG>(at.X * scale), static_cast<LONG>(at.Y * scale),
+                                   static_cast<LONG>((at.X + size.x) * scale), static_cast<LONG>((at.Y + size.y) * scale) };
+                        RECT overlap{};
+                        if (::IntersectRect(&overlap, &area, &bounds))
+                        {
+                            covered = true;
+                            break;
+                        }
+                    }
+                    catch (...)
+                    {
+                    }
+                }
+            }
+            p->preview->SetHidden(covered);
+        }
+        if (!any && m_previewTimer) m_previewTimer.Stop();
+    }
+
+    void MainWindow::HookDetailsGrip(Pane& pane)
+    {
+        auto grip = pane.DetailsGrip;
+        auto line = pane.DetailsGripLine;
+        try
+        {
+            grip.as<IUIElementProtected>().ProtectedCursor(
+                Microsoft::UI::Input::InputSystemCursor::Create(Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+        }
+        catch (...)
+        {
+        }
+        struct Drag
+        {
+            bool on = false;
+            double start_x = 0;
+            double start_width = 0;
+        };
+        auto drag = std::make_shared<Drag>();
+        const auto id = pane.id;
+        grip.PointerEntered([line](auto&&, auto&&) { line.Opacity(0.8); });
+        grip.PointerExited([line, drag](auto&&, auto&&) { if (!drag->on) line.Opacity(0); });
+        grip.PointerPressed([this, drag, id](IInspectable const& sender, PointerRoutedEventArgs const& args) {
+            auto* p = PaneById(id);
+            if (!p || !sender.as<UIElement>().CapturePointer(args.Pointer())) return;
+            drag->on = true;
+            drag->start_x = args.GetCurrentPoint(p->Card).Position().X;
+            drag->start_width = m_detailsWidth;
+            args.Handled(true);
+        });
+        grip.PointerMoved([this, drag, id](IInspectable const&, PointerRoutedEventArgs const& args) {
+            if (!drag->on) return;
+            auto* p = PaneById(id);
+            if (!p) return;
+            const double card = p->Card.ActualWidth();
+            const double x = args.GetCurrentPoint(p->Card).Position().X;
+            // The list keeps at least 600 px; the panel stays between 240 and 900 px.
+            const double widest = std::max(240.0, std::min(900.0, card - 600));
+            const double width = std::round(std::clamp(drag->start_width - (x - drag->start_x), 240.0, widest));
+            if (width == m_detailsWidth) return;
+            m_detailsWidth = width;
+            for (auto& [pid, other] : m_panes)
+            {
+                other->DetailsPanel.Width(width);
+                UpdatePaneWidth(*other);
+            }
+            SyncPreviews();
+        });
+        auto end = [this, drag, line](IInspectable const& sender, PointerRoutedEventArgs const& args) {
+            if (!drag->on) return;
+            drag->on = false;
+            sender.as<UIElement>().ReleasePointerCapture(args.Pointer());
+            line.Opacity(0);
+            SaveSettings();
+        };
+        grip.PointerReleased(end);
+        grip.PointerCaptureLost([drag, line](auto&&, auto&&) {
+            drag->on = false;
+            line.Opacity(0);
+        });
+    }
+
     // ---- sidebar sections fold (design system: Sidebar) ---------------------------------------------
 
     void MainWindow::ApplySidebarFolds()
@@ -4328,6 +4553,7 @@ namespace winrt::Dora::implementation
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"pinnedFolded", box_value(m_pinnedFolded));
             values.Insert(L"detailsPanel", box_value(m_detailsPanel));
+            values.Insert(L"detailsWidth", box_value(static_cast<std::int32_t>(m_detailsWidth)));
             values.Insert(L"drivesFolded", box_value(m_drivesFolded));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
@@ -4341,6 +4567,7 @@ namespace winrt::Dora::implementation
     void MainWindow::BeginRename(std::int32_t index)
     {
         if (!m_active || index < 0 || InPlace()) return;
+        StopLivePreview(P()); // a preview handler may hold the file open
         auto entry = m_source->EntryAt(static_cast<std::uint32_t>(index));
         if (!entry) return;
         // Search results carry "sub\name": rename inside that sub-folder.
@@ -5598,6 +5825,7 @@ namespace winrt::Dora::implementation
             EnsureActivePane(sender);
             ToggleDetailsPanel();
         });
+        HookDetailsGrip(pane);
         pane.ViewButton.Click([this](IInspectable const& sender, auto&&) {
             EnsureActivePane(sender);
             m_viewChipOpen = sender.as<Button>();
@@ -6055,8 +6283,8 @@ namespace winrt::Dora::implementation
     {
         const double card_width = pane.Card.ActualWidth();
         if (card_width <= 0) return;
-        if (const bool shown = m_detailsPanel && card_width >= 900; shown != pane.detailsShown) ApplyDetailsPanel();
-        const double width = card_width - (pane.detailsShown ? 300 : 0); // what the list has
+        if (const bool shown = m_detailsPanel && card_width >= 600 + m_detailsWidth; shown != pane.detailsShown) ApplyDetailsPanel();
+        const double width = card_width - (pane.detailsShown ? m_detailsWidth : 0); // what the list has
         UpdateSearchWidth(pane);
         pane.TimingText.Visibility(width < 560 ? Visibility::Collapsed : Visibility::Visible); // free space: only with room to spare
         const bool narrow = width < 760;
@@ -6245,6 +6473,11 @@ namespace winrt::Dora::implementation
             if (w.List().SelectedRanges().Size() > 0) w.BeginRename(w.List().SelectedIndex());
         });
         add(L"file.newFolder", L"New folder", L"FILES", false, { key('N', ctrl | shift) }, [](MainWindow& w) { w.CreateNewItem(true); });
+        add(L"file.undo", L"Undo", L"FILES", false, { key('Z', ctrl) }, [](MainWindow& w) {
+            w.StopLivePreview(w.P());
+            app::shell::Undo(w.m_hwnd);
+        });
+        add(L"file.redo", L"Redo", L"FILES", false, { key('Y', ctrl), key('Z', ctrl | shift) }, [](MainWindow& w) { app::shell::Redo(w.m_hwnd); });
         add(L"file.copyPath", L"Copy path", L"FILES", true, { key('C', ctrl | shift) }, [](MainWindow& w) { w.CopyPaths(false); });
         add(L"file.openWith", L"Open with (files) / Properties (folders)", L"FILES", true, { key(VK_RETURN, alt) }, [](MainWindow& w) {
             const auto picked = w.SelectedEntries();
@@ -6325,6 +6558,8 @@ namespace winrt::Dora::implementation
             const bool editing = modifiers == core::KeyChord::Ctrl &&
                                  (vk == 'A' || vk == 'C' || vk == 'V' || vk == 'X' || vk == 'Z' || vk == 'Y' || vk == VK_LEFT ||
                                   vk == VK_RIGHT || vk == VK_BACK || vk == VK_DELETE || vk == VK_HOME || vk == VK_END);
+            const bool text_redo = modifiers == (core::KeyChord::Ctrl | core::KeyChord::Shift) && vk == 'Z';
+            if (text_redo) return;
             if (plain || editing) return;
         }
         args.Handled(true);

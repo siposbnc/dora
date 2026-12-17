@@ -2,12 +2,15 @@
 #include "ShellOps.h"
 
 #include "dora/core/enumerate.h"
+#include "dora/core/undo.h"
 
 #include <shlobj.h>
 #include <shobjidl.h>
 
 #include <memory>
+#include <optional>
 #include <thread>
+#include <unordered_set>
 
 using winrt::com_ptr;
 
@@ -109,6 +112,189 @@ namespace dora::app::shell
             return false;
         }
 
+        // ---- undo: what operations did ------------------------------------------------------
+
+        std::wstring path_of(IShellItem* item)
+        {
+            PWSTR raw = nullptr;
+            if (!item || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw))) return {};
+            std::wstring path{ raw };
+            ::CoTaskMemFree(raw);
+            return path;
+        }
+
+        std::wstring upper(std::wstring text)
+        {
+            if (!text.empty()) ::CharUpperBuffW(text.data(), static_cast<DWORD>(text.size()));
+            return text;
+        }
+
+        std::wstring parent_path(std::wstring const& path)
+        {
+            const auto slash = path.find_last_of(L'\\');
+            if (slash == std::wstring::npos) return {};
+            if (slash == 2 && path.size() > 1 && path[1] == L':') return path.substr(0, 3); // "C:\"
+            return path.substr(0, slash);
+        }
+
+        std::wstring leaf(std::wstring const& path)
+        {
+            const auto slash = path.find_last_of(L'\\');
+            return slash == std::wstring::npos ? path : path.substr(slash + 1);
+        }
+
+        bool exists(std::wstring const& path)
+        {
+            return ::GetFileAttributesW(::dora::core::to_extended_length_path(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+        }
+
+        std::vector<std::wstring> paths_of(IShellItemArray* items)
+        {
+            std::vector<std::wstring> paths;
+            DWORD count = 0;
+            if (!items || FAILED(items->GetCount(&count))) return paths;
+            for (DWORD i = 0; i < count; ++i)
+            {
+                com_ptr<IShellItem> item;
+                if (SUCCEEDED(items->GetItemAt(i, item.put())))
+                    if (auto path = path_of(item.get()); !path.empty()) paths.push_back(std::move(path));
+            }
+            return paths;
+        }
+
+#ifndef COPYENGINE_S_DONT_PROCESS_CHILDREN
+#define COPYENGINE_S_DONT_PROCESS_CHILDREN _HRESULT_TYPEDEF_(0x00270008L)
+#endif
+#ifndef COPYENGINE_S_KEEP_BOTH
+#define COPYENGINE_S_KEEP_BOTH _HRESULT_TYPEDEF_(0x0027000CL)
+#endif
+#ifndef COPYENGINE_S_COLLISIONRESOLVED
+#define COPYENGINE_S_COLLISIONRESOLVED _HRESULT_TYPEDEF_(0x0027000EL)
+#endif
+
+        // Listens to an IFileOperation and writes down what it did to the items it was given
+        // (not to the files inside a copied folder, which it reports too). Skipped, failed and
+        // merged items are left out, so undo only reverses what really happened.
+        struct RecordingSink : winrt::implements<RecordingSink, IFileOperationProgressSink>
+        {
+            ::dora::core::UndoAction action;
+            std::unordered_set<std::wstring> top; // upper-case full paths of the given items
+
+            RecordingSink(::dora::core::UndoKind kind, std::vector<std::wstring> const& sources)
+            {
+                action.kind = kind;
+                for (auto const& s : sources) top.insert(upper(s));
+            }
+
+            // Done, also when Windows says so with a success code: DONT_PROCESS_CHILDREN is what
+            // it reports for a renamed, moved or copied item whose children need no own work.
+            static bool done(HRESULT hr)
+            {
+                return hr == S_OK || hr == COPYENGINE_S_DONT_PROCESS_CHILDREN || hr == COPYENGINE_S_KEEP_BOTH ||
+                       hr == COPYENGINE_S_COLLISIONRESOLVED;
+            }
+
+            void add(IShellItem* item, HRESULT hr, IShellItem* created)
+            {
+                if (!done(hr) || !created) return;
+                auto from = path_of(item);
+                if (from.empty() || !top.contains(upper(from))) return;
+                ::dora::core::UndoStep step;
+                step.from = std::move(from);
+                if (action.kind == ::dora::core::UndoKind::Recycle)
+                {
+                    step.to = path_of(created); // its file in $Recycle.Bin ("$R...")
+                    PIDLIST_ABSOLUTE pidl = nullptr;
+                    if (SUCCEEDED(::SHGetIDListFromObject(created, &pidl)))
+                    {
+                        auto bytes = reinterpret_cast<std::uint8_t const*>(pidl);
+                        step.bin.assign(bytes, bytes + ::ILGetSize(pidl));
+                        ::CoTaskMemFree(pidl);
+                    }
+                    if (step.to.empty() && step.bin.empty()) return;
+                }
+                else
+                {
+                    step.to = path_of(created);
+                    if (step.to.empty()) return;
+                }
+                action.steps.push_back(std::move(step));
+            }
+
+            HRESULT __stdcall StartOperations() noexcept final { return S_OK; }
+            HRESULT __stdcall FinishOperations(HRESULT) noexcept final { return S_OK; }
+            HRESULT __stdcall PreRenameItem(DWORD, IShellItem*, LPCWSTR) noexcept final { return S_OK; }
+            HRESULT __stdcall PostRenameItem(DWORD, IShellItem* item, LPCWSTR, HRESULT hr, IShellItem* created) noexcept final
+            {
+                add(item, hr, created);
+                return S_OK;
+            }
+            HRESULT __stdcall PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) noexcept final { return S_OK; }
+            HRESULT __stdcall PostMoveItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* created) noexcept final
+            {
+                add(item, hr, created);
+                return S_OK;
+            }
+            HRESULT __stdcall PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) noexcept final { return S_OK; }
+            HRESULT __stdcall PostCopyItem(DWORD, IShellItem* item, IShellItem*, LPCWSTR, HRESULT hr, IShellItem* created) noexcept final
+            {
+                add(item, hr, created);
+                return S_OK;
+            }
+            HRESULT __stdcall PreDeleteItem(DWORD, IShellItem*) noexcept final { return S_OK; }
+            HRESULT __stdcall PostDeleteItem(DWORD, IShellItem* item, HRESULT hr, IShellItem* created) noexcept final
+            {
+                add(item, hr, created); // `created` is the item in the Recycle Bin (none when deleted for good)
+                return S_OK;
+            }
+            HRESULT __stdcall PreNewItem(DWORD, IShellItem*, LPCWSTR) noexcept final { return S_OK; }
+            HRESULT __stdcall PostNewItem(DWORD, IShellItem*, LPCWSTR, LPCWSTR, DWORD, HRESULT, IShellItem*) noexcept final { return S_OK; }
+            HRESULT __stdcall UpdateProgress(UINT, UINT) noexcept final { return S_OK; }
+            HRESULT __stdcall ResetTimer() noexcept final { return S_OK; }
+            HRESULT __stdcall PauseTimer() noexcept final { return S_OK; }
+            HRESULT __stdcall ResumeTimer() noexcept final { return S_OK; }
+        };
+
+        // Runs the operation while recording what it does. Returns whether it ran without errors
+        // or cancellation, and what it did (possibly part of it).
+        bool perform(IFileOperation* op, RecordingSink* sink)
+        {
+            DWORD cookie = 0;
+            const bool advised = sink && SUCCEEDED(op->Advise(sink, &cookie));
+            const HRESULT hr = op->PerformOperations();
+            if (advised) op->Unadvise(cookie);
+            BOOL aborted = FALSE;
+            op->GetAnyOperationsAborted(&aborted);
+            return SUCCEEDED(hr) && !aborted;
+        }
+
+        struct UndoState
+        {
+            std::mutex mutex;
+            ::dora::core::UndoHistory history;
+            bool busy = false; // an undo or redo is running
+        };
+        UndoState& undo_state()
+        {
+            static UndoState state;
+            return state;
+        }
+
+        void record(::dora::core::UndoAction action)
+        {
+            if (action.steps.empty()) return;
+            auto& state = undo_state();
+            std::scoped_lock lock{ state.mutex };
+            state.history.record(std::move(action));
+        }
+
+        com_ptr<IShellItem> item_at(std::wstring const& path)
+        {
+            com_ptr<IShellItem> item;
+            ::SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(item.put()));
+            return item;
+        }
+
         std::wstring unique_name(std::wstring const& folder, std::wstring const& base, std::wstring const& ext)
         {
             for (int n = 1; n < 10000; ++n)
@@ -203,7 +389,9 @@ namespace dora::app::shell
             if (!op) return;
             if (move) op->MoveItems(items.get(), target.get());
             else op->CopyItems(items.get(), target.get());
-            op->PerformOperations();
+            auto sink = winrt::make_self<RecordingSink>(move ? ::dora::core::UndoKind::Move : ::dora::core::UndoKind::Copy, sources);
+            perform(op.get(), sink.get());
+            record(std::move(sink->action));
         });
     }
 
@@ -243,9 +431,11 @@ namespace dora::app::shell
             if (!op) return;
             if (move) op->MoveItems(items.get(), destination.get());
             else op->CopyItems(items.get(), destination.get());
-            BOOL aborted = FALSE;
-            if (SUCCEEDED(op->PerformOperations()) && SUCCEEDED(op->GetAnyOperationsAborted(&aborted)) && !aborted && move)
-                ::OleSetClipboard(nullptr); // a cut is used up once pasted, like in Explorer
+            auto sink = winrt::make_self<RecordingSink>(move ? ::dora::core::UndoKind::Move : ::dora::core::UndoKind::Copy,
+                                                        paths_of(items.get()));
+            const bool ok = perform(op.get(), sink.get());
+            record(std::move(sink->action));
+            if (ok && move) ::OleSetClipboard(nullptr); // a cut is used up once pasted, like in Explorer
         });
     }
 
@@ -258,7 +448,14 @@ namespace dora::app::shell
             auto op = make_operation(owner, flags);
             if (!op) return;
             op->DeleteItems(items.get());
-            op->PerformOperations();
+            if (permanent)
+            {
+                op->PerformOperations(); // cannot be undone
+                return;
+            }
+            auto sink = winrt::make_self<RecordingSink>(::dora::core::UndoKind::Recycle, paths_of(items.get()));
+            perform(op.get(), sink.get());
+            record(std::move(sink->action));
         });
     }
 
@@ -270,7 +467,9 @@ namespace dora::app::shell
             auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_ADDUNDORECORD);
             if (!op) return;
             op->RenameItem(item.get(), new_name.c_str(), nullptr);
-            op->PerformOperations();
+            auto sink = winrt::make_self<RecordingSink>(::dora::core::UndoKind::Rename, std::vector{ join(folder, old_name) });
+            perform(op.get(), sink.get());
+            record(std::move(sink->action));
         });
     }
 
@@ -307,7 +506,9 @@ namespace dora::app::shell
     {
         const auto name = unique_name(folder, L"New folder", L"");
         if (name.empty()) return {};
-        return ::CreateDirectoryW(::dora::core::to_extended_length_path(join(folder, name)).c_str(), nullptr) ? name : std::wstring{};
+        if (!::CreateDirectoryW(::dora::core::to_extended_length_path(join(folder, name)).c_str(), nullptr)) return {};
+        record({ ::dora::core::UndoKind::Create, { { L"", join(folder, name), {}, true } } });
+        return name;
     }
 
     std::wstring CreateNewTextFile(std::wstring const& folder)
@@ -318,6 +519,7 @@ namespace dora::app::shell
                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (h == INVALID_HANDLE_VALUE) return {};
         ::CloseHandle(h);
+        record({ ::dora::core::UndoKind::Create, { { L"", join(folder, name), {}, false } } });
         return name;
     }
 
@@ -337,28 +539,32 @@ namespace dora::app::shell
         }
     }
 
+    namespace
+    {
+        void invoke_verb_on(HWND owner, std::vector<IdList> const& ids, char const* verb)
+        {
+            auto items = item_array(ids);
+            if (!items) return;
+            com_ptr<IContextMenu> menu;
+            if (FAILED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(menu.put())))) return;
+            HMENU popup = ::CreatePopupMenu();
+            if (!popup) return;
+            if (SUCCEEDED(menu->QueryContextMenu(popup, 0, 1, 0x7FFF, CMF_NORMAL)))
+            {
+                CMINVOKECOMMANDINFO invoke{ sizeof(invoke) };
+                invoke.hwnd = owner;
+                invoke.lpVerb = verb;
+                invoke.nShow = SW_SHOWNORMAL;
+                menu->InvokeCommand(&invoke);
+            }
+            ::DestroyMenu(popup);
+        }
+    }
+
     void InvokeVerbOnIds(HWND owner, std::vector<IdList> ids, char const* verb, std::function<void()> done)
     {
         on_operation_thread([owner, ids = std::move(ids), verb, done = std::move(done)] {
-            if (auto items = item_array(ids))
-            {
-                com_ptr<IContextMenu> menu;
-                if (SUCCEEDED(items->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(menu.put()))))
-                {
-                    if (HMENU popup = ::CreatePopupMenu())
-                    {
-                        if (SUCCEEDED(menu->QueryContextMenu(popup, 0, 1, 0x7FFF, CMF_NORMAL)))
-                        {
-                            CMINVOKECOMMANDINFO invoke{ sizeof(invoke) };
-                            invoke.hwnd = owner;
-                            invoke.lpVerb = verb;
-                            invoke.nShow = SW_SHOWNORMAL;
-                            menu->InvokeCommand(&invoke);
-                        }
-                        ::DestroyMenu(popup);
-                    }
-                }
-            }
+            invoke_verb_on(owner, ids, verb);
             if (done) done();
         });
     }
@@ -395,7 +601,9 @@ namespace dora::app::shell
                 if (auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD))
                 {
                     op->DeleteItems(items.get());
-                    op->PerformOperations();
+                    auto sink = winrt::make_self<RecordingSink>(::dora::core::UndoKind::Recycle, paths);
+                    perform(op.get(), sink.get());
+                    record(std::move(sink->action));
                 }
             }
             if (done) done();
@@ -407,6 +615,246 @@ namespace dora::app::shell
         on_operation_thread([owner, done = std::move(done)] {
             ::SHEmptyRecycleBinW(owner, nullptr, 0);
             if (done) done();
+        });
+    }
+
+    // ---- undo / redo ------------------------------------------------------------------------------
+
+    namespace
+    {
+        using ::dora::core::UndoAction;
+        using ::dora::core::UndoKind;
+
+        bool recycle(HWND owner, std::vector<std::wstring> const& paths)
+        {
+            std::vector<unique_pidl> pidls;
+            for (auto const& path : paths)
+            {
+                ITEMIDLIST* raw = nullptr;
+                if (SUCCEEDED(::SHParseDisplayName(path.c_str(), nullptr, &raw, 0, nullptr))) pidls.emplace_back(raw);
+            }
+            if (pidls.empty()) return false;
+            std::vector<PCIDLIST_ABSOLUTE> ids;
+            for (auto const& p : pidls) ids.push_back(p.get());
+            com_ptr<IShellItemArray> items;
+            if (FAILED(::SHCreateShellItemArrayFromIDLists(static_cast<UINT>(ids.size()), ids.data(), items.put()))) return false;
+            // Undoing a copy or a new item: to the Recycle Bin without asking (it can be got back).
+            auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION);
+            if (!op) return false;
+            op->DeleteItems(items.get());
+            return perform(op.get(), nullptr);
+        }
+
+        // Reverses an action. True when it was (at least partly) reversed.
+        bool reverse(HWND owner, UndoAction const& action)
+        {
+            switch (action.kind)
+            {
+            case UndoKind::Rename:
+            case UndoKind::Move:
+            {
+                auto op = make_operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR);
+                if (!op) return false;
+                bool any = false;
+                for (auto const& step : action.steps)
+                {
+                    if (!exists(step.to)) continue; // moved on or deleted since
+                    auto item = item_at(step.to);
+                    if (!item) continue;
+                    if (action.kind == UndoKind::Rename)
+                    {
+                        op->RenameItem(item.get(), leaf(step.from).c_str(), nullptr);
+                    }
+                    else
+                    {
+                        const auto folder = parent_path(step.from);
+                        if (!exists(folder)) ::SHCreateDirectoryExW(nullptr, folder.c_str(), nullptr);
+                        auto destination = item_at(folder);
+                        if (!destination) continue;
+                        op->MoveItem(item.get(), destination.get(), leaf(step.from).c_str(), nullptr);
+                    }
+                    any = true;
+                }
+                return any && perform(op.get(), nullptr);
+            }
+            case UndoKind::Copy:
+            case UndoKind::Create:
+            {
+                std::vector<std::wstring> made;
+                for (auto const& step : action.steps)
+                    if (exists(step.to)) made.push_back(step.to);
+                return recycle(owner, made);
+            }
+            case UndoKind::Recycle:
+            {
+                // Find the items among the Recycle Bin's own (their "$R..." files), so the
+                // Recycle Bin restores them, as its Restore command does.
+                std::unordered_set<std::wstring> wanted;
+                for (auto const& step : action.steps)
+                    if (!step.to.empty() && !exists(step.from)) wanted.insert(upper(step.to));
+                std::vector<IdList> ids;
+                com_ptr<IShellItem> bin;
+                com_ptr<IEnumShellItems> children;
+                if (!wanted.empty() &&
+                    SUCCEEDED(::SHGetKnownFolderItem(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(bin.put()))) &&
+                    SUCCEEDED(bin->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(children.put()))))
+                {
+                    com_ptr<IShellItem> child;
+                    while (ids.size() < wanted.size() && children->Next(1, child.put(), nullptr) == S_OK)
+                    {
+                        if (wanted.contains(upper(path_of(child.get()))))
+                        {
+                            PIDLIST_ABSOLUTE pidl = nullptr;
+                            if (SUCCEEDED(::SHGetIDListFromObject(child.get(), &pidl)))
+                            {
+                                auto bytes = reinterpret_cast<std::uint8_t const*>(pidl);
+                                ids.emplace_back(bytes, bytes + ::ILGetSize(pidl));
+                                ::CoTaskMemFree(pidl);
+                            }
+                        }
+                        child = nullptr;
+                    }
+                }
+                if (ids.empty()) return false;
+                invoke_verb_on(owner, ids, "undelete"); // Restore, as in the Recycle Bin
+                // Restoring may finish a moment later; wait briefly for the first item to come back.
+                for (int i = 0; i < 40; ++i)
+                {
+                    for (auto const& step : action.steps)
+                        if (exists(step.from)) return true;
+                    ::Sleep(50);
+                }
+                return false;
+            }
+            }
+            return false;
+        }
+
+        // Does an action again. Returns what was done this time (names may differ, and deleted
+        // items get new Recycle Bin IDs), to be undone later.
+        UndoAction redo(HWND owner, UndoAction const& action)
+        {
+            UndoAction done{ action.kind, {} };
+            std::vector<std::wstring> sources;
+            for (auto const& step : action.steps)
+                if (!step.from.empty() && exists(step.from)) sources.push_back(step.from);
+
+            switch (action.kind)
+            {
+            case UndoKind::Create:
+                for (auto const& step : action.steps)
+                {
+                    if (exists(step.to)) continue;
+                    const auto path = ::dora::core::to_extended_length_path(step.to);
+                    bool made = false;
+                    if (step.folder) made = ::CreateDirectoryW(path.c_str(), nullptr) != FALSE;
+                    else if (HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                             h != INVALID_HANDLE_VALUE)
+                    {
+                        ::CloseHandle(h);
+                        made = true;
+                    }
+                    if (made) done.steps.push_back(step);
+                }
+                return done;
+            case UndoKind::Recycle:
+            {
+                std::vector<unique_pidl> pidls;
+                for (auto const& path : sources)
+                {
+                    ITEMIDLIST* raw = nullptr;
+                    if (SUCCEEDED(::SHParseDisplayName(path.c_str(), nullptr, &raw, 0, nullptr))) pidls.emplace_back(raw);
+                }
+                if (pidls.empty()) return done;
+                std::vector<PCIDLIST_ABSOLUTE> ids;
+                for (auto const& p : pidls) ids.push_back(p.get());
+                com_ptr<IShellItemArray> items;
+                if (FAILED(::SHCreateShellItemArrayFromIDLists(static_cast<UINT>(ids.size()), ids.data(), items.put()))) return done;
+                auto op = make_operation(owner, FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD);
+                if (!op) return done;
+                op->DeleteItems(items.get());
+                auto sink = winrt::make_self<RecordingSink>(UndoKind::Recycle, sources);
+                perform(op.get(), sink.get());
+                return std::move(sink->action);
+            }
+            default:
+            {
+                auto op = make_operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD);
+                if (!op) return done;
+                for (auto const& step : action.steps)
+                {
+                    if (step.from.empty() || !exists(step.from)) continue;
+                    auto item = item_at(step.from);
+                    if (!item) continue;
+                    if (action.kind == UndoKind::Rename)
+                    {
+                        op->RenameItem(item.get(), leaf(step.to).c_str(), nullptr);
+                        continue;
+                    }
+                    auto destination = item_at(parent_path(step.to));
+                    if (!destination) continue;
+                    if (action.kind == UndoKind::Move) op->MoveItem(item.get(), destination.get(), leaf(step.to).c_str(), nullptr);
+                    else op->CopyItem(item.get(), destination.get(), leaf(step.to).c_str(), nullptr);
+                }
+                auto sink = winrt::make_self<RecordingSink>(action.kind, sources);
+                perform(op.get(), sink.get());
+                return std::move(sink->action);
+            }
+            }
+        }
+    }
+
+    std::wstring NextUndo()
+    {
+        auto& state = undo_state();
+        std::scoped_lock lock{ state.mutex };
+        auto const* next = state.history.next_undo();
+        return next && !state.busy ? ::dora::core::describe(*next, false) : std::wstring{};
+    }
+
+    std::wstring NextRedo()
+    {
+        auto& state = undo_state();
+        std::scoped_lock lock{ state.mutex };
+        auto const* next = state.history.next_redo();
+        return next && !state.busy ? ::dora::core::describe(*next, true) : std::wstring{};
+    }
+
+    void Undo(HWND owner)
+    {
+        on_operation_thread([owner] {
+            auto& state = undo_state();
+            std::optional<UndoAction> action;
+            {
+                std::scoped_lock lock{ state.mutex };
+                if (state.busy) return;
+                action = state.history.take_undo();
+                if (!action) return;
+                state.busy = true;
+            }
+            const bool reversed = reverse(owner, *action);
+            std::scoped_lock lock{ state.mutex };
+            state.busy = false;
+            if (reversed) state.history.undone(std::move(*action));
+        });
+    }
+
+    void Redo(HWND owner)
+    {
+        on_operation_thread([owner] {
+            auto& state = undo_state();
+            std::optional<UndoAction> action;
+            {
+                std::scoped_lock lock{ state.mutex };
+                if (state.busy) return;
+                action = state.history.take_redo();
+                if (!action) return;
+                state.busy = true;
+            }
+            auto done = redo(owner, *action);
+            std::scoped_lock lock{ state.mutex };
+            state.busy = false;
+            state.history.redone(std::move(done));
         });
     }
 }

@@ -26,7 +26,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
   This PC, Recycle Bin, Network locations
 - [M] ✅ Status bar: item count, selection count, selection size, free space
 - [M] ✅ Dual pane (side-by-side split, F6 to switch pane)
-- [S] Multiple windows; drag a tab out into a new window
+- [S] ✅ Multiple windows; dragging between windows works (2026-12-17)
 - [L] Workspaces (saved sets of tabs)
 
 ## 2. Views
@@ -71,7 +71,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Clipboard and drag-and-drop compatible with Explorer and other apps, both directions
 - [M] ✅ Open, Open with…, Run as administrator, Properties (native dialog)
 - [M] ✅ Copy path (Ctrl+Shift+C), copy as path with quotes
-- [S] Undo / redo for rename, move, new item, delete-to-bin (Ctrl+Z / Ctrl+Y)
+- [S] ✅ Undo / redo for rename, move, copy, new item, delete-to-bin (Ctrl+Z / Ctrl+Y) — 2026-12-17, to be tried
 - [S] Dora's own copy queue: pause/resume, retry failed items, verify after copy,
   continues past errors instead of stopping
 - [L] Batch rename, file tags
@@ -79,7 +79,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 ## 6. Shell integration
 
 - [M] ✅ Right-click menu: the full native shell context menu, including third-party entries
-- [S] Preview pane (native preview handlers)
+- [S] ✅ Preview pane (native preview handlers, out of process, in the details panel) — 2026-12-17, to be tried
 - [S] "Open terminal here" (Windows Terminal profiles)
 - [S] "Open in Dora" in Explorer's Windows 11 context menu (needs the MSIX package)
 - [L] Dora's own redesigned menu: common commands first, then the full menu
@@ -105,10 +105,8 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 - [M] ✅ Minimal settings page: start location, view toggles, theme
 - [L] Configurable Backspace behaviour (up / back)
-- [M] ◐ MSIX package, self-signed, auto-update via a local `.appinstaller` — built and signed
-  (`tools/package.ps1`); the package's own files were registered and run (Dora + thumbnail host,
-  thumbnails working). **Signed install + auto-update not done**: it needs Windows to trust the
-  certificate, a trust change that needs your OK (blocked for me). Steps in docs/building.md.
+- [M] ✅ MSIX package, self-signed, auto-update — published as GitHub releases (`tools/release.ps1`,
+  first release v0.1.7.0 on 2026-12-17); installs update themselves on start. Install guide: docs/install.md.
 
 ## Status (2026-12-16)
 
@@ -117,7 +115,18 @@ Every [M] item was checked in the running app, except where marked ◐. Long pat
 finishes and does not follow links; opening a junction works, as in Explorer) were tested
 separately. Not verified: the MSIX install/update (see above), mouse-clicking the column toggles
 (the test harness could only use the keyboard there), and the online-only OneDrive icon (no such
-files on this PC). Details: docs/review-notes.md.
+files on this PC).
+
+## Known gaps (moved from review notes, 2026-12-17)
+
+- In two-pane mode, dropping onto the other pane always goes into its current folder (not into a
+  folder row inside it).
+- The tab strip sometimes keeps its scroll arrows after many tabs are closed, until the window is
+  resized (TabView's behaviour).
+- Thumbnails are cached for the session only (no disk cache yet).
+- A very long current-folder name is clipped (no "…") where the path heading meets the search box.
+- Not yet verified: installing from the GitHub release on another PC; the signing certificate is
+  not backed up yet (updates need the same certificate).
 
 ## Explicitly NOT in MVP
 

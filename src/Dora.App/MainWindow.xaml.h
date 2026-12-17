@@ -4,6 +4,7 @@
 #include "FileItem.h"
 #include "FileListSource.h"
 #include "Places.h"
+#include "PreviewHost.h"
 
 #include "dora/core/session.h"
 #include "dora/core/keymap.h"
@@ -125,7 +126,7 @@ namespace winrt::Dora::implementation
     X(Microsoft::UI::Xaml::Controls::TextBlock, ListMessage)                 \
     X(Microsoft::UI::Xaml::Controls::TextBlock, CountText)                   \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SelectionText)               \
-    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                      X(Microsoft::UI::Xaml::Controls::Button, ViewButton)                         X(Microsoft::UI::Xaml::Shapes::Path, ViewChipIcons)                          X(Microsoft::UI::Xaml::Shapes::Path, ViewChipColumns)                        X(Microsoft::UI::Xaml::Shapes::Path, ViewChipDetails)                        X(Microsoft::UI::Xaml::Controls::TextBlock, ViewChipText)                    X(Microsoft::UI::Xaml::Controls::Button, DetailsToggle)                      X(Microsoft::UI::Xaml::Shapes::Path, DetailsToggleIcon)                      X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsPanel)                 X(Microsoft::UI::Xaml::Controls::FontIcon, DetailsGlyph)                     X(Microsoft::UI::Xaml::Controls::Image, DetailsImage)                        X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsTextScroll)            X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsText)                     X(Microsoft::UI::Xaml::Controls::Border, DetailsCount)                       X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsCountText)                X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsName)                     X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsType)                     X(Microsoft::UI::Xaml::Controls::Grid, DetailsFacts)                     \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                      X(Microsoft::UI::Xaml::Controls::Button, ViewButton)                         X(Microsoft::UI::Xaml::Shapes::Path, ViewChipIcons)                          X(Microsoft::UI::Xaml::Shapes::Path, ViewChipColumns)                        X(Microsoft::UI::Xaml::Shapes::Path, ViewChipDetails)                        X(Microsoft::UI::Xaml::Controls::TextBlock, ViewChipText)                    X(Microsoft::UI::Xaml::Controls::Button, DetailsToggle)                      X(Microsoft::UI::Xaml::Shapes::Path, DetailsToggleIcon)                      X(Microsoft::UI::Xaml::Controls::Grid, DetailsPanel)                         X(Microsoft::UI::Xaml::Controls::Border, DetailsPreview)                     X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsInfo)                  X(Microsoft::UI::Xaml::Controls::Border, DetailsGrip)                        X(Microsoft::UI::Xaml::Controls::Border, DetailsGripLine)                 X(Microsoft::UI::Xaml::Controls::FontIcon, DetailsGlyph)                     X(Microsoft::UI::Xaml::Controls::Image, DetailsImage)                        X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsTextScroll)            X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsText)                     X(Microsoft::UI::Xaml::Controls::Border, DetailsCount)                       X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsCountText)                X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsName)                     X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsType)                     X(Microsoft::UI::Xaml::Controls::Grid, DetailsFacts)                     \
     X(Microsoft::UI::Xaml::Controls::Border, SplitZone)                      \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SplitZoneText)
 
@@ -145,6 +146,10 @@ namespace winrt::Dora::implementation
         std::uint64_t detailsGeneration = 0; // the details panel's latest content (late previews are dropped)
         bool detailsPending = false;         // an update is queued
         bool detailsShown = false;           // the panel is on and the split is wide enough
+        std::unique_ptr<::dora::app::PreviewHost> preview; // live preview (Windows preview handlers), made on first use
+        std::wstring previewPath;            // the file it shows or loads
+        std::uint64_t previewGeneration = 0;
+        bool previewTall = false;            // the preview block fills the panel's height
         bool narrow = false; // too narrow for the optional columns and the wide search box
         bool veryNarrow = false;
     };
@@ -468,6 +473,14 @@ namespace winrt::Dora::implementation
         void UpdateDetails(); // the active (or WithPane) split's panel
         fire_and_forget LoadDetailsPreviewAsync(std::uint32_t pane_id, std::uint64_t generation, std::wstring path, bool folder, bool text);
         bool m_detailsPanel = false;
+        double m_detailsWidth = 300;      // the panel's width (dragged at its left edge; saved)
+        void HookDetailsGrip(Pane& pane);
+        void StartLivePreview(Pane& pane, std::wstring const& path);
+        void StopLivePreview(Pane& pane);
+        void SetPreviewTall(Pane& pane, bool tall);
+        RECT PreviewBounds(Pane& pane);
+        void SyncPreviews();
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_previewTimer{ nullptr };
         void OnListWheel(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
         // Where items are, in the list's content coordinates (scroll offsets included). Details:
         // one column of fixed-height rows. Icons: a grid filled row by row. Columns: a grid
