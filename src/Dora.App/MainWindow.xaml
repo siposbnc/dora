@@ -251,10 +251,10 @@
                             <Grid x:Name="PathArea" Grid.Column="1" VerticalAlignment="Center" MinHeight="40" CornerRadius="8"
                                   Background="Transparent" ToolTipService.ToolTip="Click to type a path (Ctrl+L)">
                                 <StackPanel x:Name="Breadcrumb" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
-                                <!-- A path, or words like "d dev dora" (each word one folder deeper). -->
+                                <!-- A path, or words (each word one folder deeper, matching anywhere in a name). -->
                                 <AutoSuggestBox x:Name="PathBox" Visibility="Collapsed" FontSize="15" VerticalAlignment="Center"
                                                 UpdateTextOnSelect="True" MaxSuggestionListHeight="360" CornerRadius="9"
-                                                PlaceholderText="A path, or words: d dev dora">
+                                                PlaceholderText="Type a path or folder names">
                                     <!-- Suggestions on the menu surface (design system: TextField, Menu). -->
                                     <AutoSuggestBox.Resources>
                                         <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
