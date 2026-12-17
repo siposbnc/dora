@@ -38,7 +38,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Toggles: hidden files, system files, file extensions
 - [M] ✅ Light / dark theme following the system, Mica backdrop
 - [S] Group by (type, date, size)
-- [S] Per-folder remembered view settings
+- [S] ✅ Per-folder remembered view settings (view, zoom, sort; Reset / Use for all) — 2026-12-17
 - [S] ✅ Folder sizes (calculated in the background, cancellable) — 2026-12-17
 - [L] List / tiles / gallery views
 
@@ -72,9 +72,10 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Open, Open with…, Run as administrator, Properties (native dialog)
 - [M] ✅ Copy path (Ctrl+Shift+C), copy as path with quotes
 - [S] ✅ Undo / redo for rename, move, copy, new item, delete-to-bin (Ctrl+Z / Ctrl+Y) — 2026-12-17, to be tried
-- [S] Dora's own copy queue: pause/resume, retry failed items, verify after copy,
-  continues past errors instead of stopping
-- [L] Batch rename, file tags
+- [S] ✅ Dora's own copy queue: pause/resume, retry failed items, verify after copy,
+  continues past errors instead of stopping — 2026-12-17 (pause and verify not tried in the app yet)
+- [L] ✅ Batch rename — 2026-12-17
+- [L] File tags
 
 ## 6. Shell integration
 
@@ -99,7 +100,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Explorer shortcuts: Ctrl+T/W/Tab, Ctrl+L/Alt+D/F4, Alt+←/→/↑, F2, F5, Del, Shift+Del,
   Alt+Enter, Ctrl+Shift+N, Ctrl+A, Enter, Backspace (= up a folder)
 - [S] ✅ Command palette (Ctrl+Shift+P) with every command — 2026-12-17, to be tried
-- [S] User-remappable shortcuts
+- [S] ✅ User-remappable shortcuts (Settings > Shortcuts)
 
 ## 9. Settings & distribution
 
