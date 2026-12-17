@@ -32,6 +32,16 @@ $root = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $root 'dist'
 $manifestPath = Join-Path $root 'src\Dora.App\Package.appxmanifest'
 
+# git and gh write progress to stderr; with $ErrorActionPreference = 'Stop' (and the output
+# redirected) PowerShell turns that into a terminating error. Judge them by exit code instead.
+function Invoke-Native([scriptblock] $command, [string] $what) {
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $command 2>&1 | ForEach-Object { "$_" } | Write-Host }
+    finally { $ErrorActionPreference = $saved }
+    if ($LASTEXITCODE) { throw "$what failed (exit code $LASTEXITCODE)" }
+}
+
 Push-Location $root
 try {
     if (git status --porcelain) { throw 'Commit or stash your changes first: a release is made from a clean main.' }
@@ -49,11 +59,11 @@ try {
     $tag = "v$Version"
 
     # The version number is part of the source: commit and tag it.
-    git add $manifestPath
-    git commit -m "Release $Version" | Out-Null
-    git tag $tag
-    git push origin main
-    git push origin $tag
+    Invoke-Native { git add $manifestPath } 'git add'
+    Invoke-Native { git commit -m "Release $Version" } 'git commit'
+    Invoke-Native { git tag $tag } 'git tag'
+    Invoke-Native { git push origin main } 'git push main'
+    Invoke-Native { git push origin $tag } 'git push tag'
 
     $files = @(
         (Join-Path $dist 'Dora.appinstaller'),
@@ -62,8 +72,7 @@ try {
     ) + (Get-ChildItem (Join-Path $dist 'deps') -File | ForEach-Object FullName)
 
     if (-not $Notes) { $Notes = "Dora $Version. To install, see https://github.com/$Repo/blob/main/docs/install.md" }
-    gh release create $tag @files --repo $Repo --title "Dora $Version" --notes $Notes --latest
-    if ($LASTEXITCODE) { throw 'gh release create failed' }
+    Invoke-Native { gh release create $tag @files --repo $Repo --title "Dora $Version" --notes $Notes --latest } 'gh release create'
     Write-Host "Released ${tag}: https://github.com/$Repo/releases/tag/$tag"
     Write-Host "Installer: $base/Dora.appinstaller"
 }
