@@ -19,6 +19,9 @@
 .EXAMPLE
   ./tools/package.ps1                 # next build number, e.g. 0.1.3.0 -> 0.1.4.0
   ./tools/package.ps1 -Version 0.2.0.0
+  ./tools/package.ps1 -BaseUri https://github.com/siposbnc/dora/releases/latest/download
+                                      # for sharing: the installer and its files are downloaded
+                                      # from there (tools/release.ps1 does this and uploads them)
 
   First install (once):
     1. Trust the certificate (elevated PowerShell):
@@ -30,7 +33,10 @@
 #>
 param(
     [string] $Version,
-    [string] $Platform = 'x64'
+    [string] $Platform = 'x64',
+    # Where the files will be downloaded from (all in one place, flat: Dora.appinstaller,
+    # Dora.msix and the frameworks). Empty: this PC's dist folder (personal use).
+    [string] $BaseUri
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -105,7 +111,10 @@ function Get-PackageIdentity($path) {
     } finally { $zip.Dispose() }
 }
 
-function To-Uri($path) { ([System.Uri](Resolve-Path $path).Path).AbsoluteUri }
+function To-Uri($path) {
+    if ($BaseUri) { return $BaseUri.TrimEnd('/') + '/' + [System.Uri]::EscapeDataString((Split-Path $path -Leaf)) }
+    ([System.Uri](Resolve-Path $path).Path).AbsoluteUri
+}
 
 # --- .appinstaller -------------------------------------------------------------------------------
 $main = Get-PackageIdentity (Join-Path $dist 'Dora.msix')
@@ -117,7 +126,7 @@ $depXml = ($dependencies | ForEach-Object {
 $installerPath = Join-Path $dist 'Dora.appinstaller'
 $installer = @"
 <?xml version="1.0" encoding="utf-8"?>
-<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2021" Version="$Version" Uri="$(([System.Uri]$installerPath).AbsoluteUri)">
+<AppInstaller xmlns="http://schemas.microsoft.com/appx/appinstaller/2021" Version="$Version" Uri="$(if ($BaseUri) { $BaseUri.TrimEnd('/') + '/Dora.appinstaller' } else { ([System.Uri]$installerPath).AbsoluteUri })">
   <MainPackage Name="$($main.Name)" Publisher="$($main.Publisher)" Version="$($main.Version)" ProcessorArchitecture="$Platform" Uri="$(To-Uri (Join-Path $dist 'Dora.msix'))" />
   <Dependencies>
 $depXml

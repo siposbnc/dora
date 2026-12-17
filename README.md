@@ -7,6 +7,12 @@ A fast, reliable, minimal replacement for the File Explorer window on Windows 11
 
 Personal project. Native C++20 · C++/WinRT · WinUI 3 · MSIX.
 
+## Install
+
+Windows 11 x64: [docs/install.md](docs/install.md). In short: trust `Dora.cer` once, then open
+`Dora.appinstaller` from the [latest release](https://github.com/siposbnc/dora/releases/latest).
+Dora updates itself when a new release is out.
+
 ## Docs
 
 - [Decisions](docs/decisions.md): stack, process model, packaging, tooling, scope

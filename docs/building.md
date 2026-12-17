@@ -64,5 +64,23 @@ First install, once per machine:
 Updates: run `./tools/package.ps1` again. Windows checks the `.appinstaller` each time Dora starts
 and installs the newer version in the background (it is used from the next start).
 
+## Releases for others (GitHub)
+
+`./tools/release.ps1` (optionally `-Version 0.2.0.0 -Notes "..."`) makes a release that others
+install from: it runs `package.ps1 -BaseUri https://github.com/siposbnc/dora/releases/latest/download`,
+commits and tags the new version (`v0.1.7.0`), pushes `main` and the tag, and creates the GitHub
+release with `Dora.appinstaller`, `Dora.msix`, `Dora.cer` and the framework packages.
+
+Installs made from a release read `.../releases/latest/download/Dora.appinstaller` on every start,
+so the next release reaches them automatically. How people install: [install.md](install.md).
+
+Notes:
+- Run it from a clean `main` with `gh` logged in.
+- Keep the same signing certificate: a package signed by a different certificate cannot update
+  existing installs (people would have to uninstall and trust the new `.cer`). The certificate
+  lives in your CurrentUser store; back it up (Export-PfxCertificate) if you reinstall Windows.
+- A local install from `dist\` (file:// installer) and a release install are the same app identity;
+  whichever installer was used last decides where updates come from.
+
 Diagnostics: crash dumps go to `%LOCALAPPDATA%\Packages\Dora.FileManager_*\LocalState\crashes`;
 `wpr -start tools\dora.wprp -filemode` / `wpr -stop dora.etl` records Dora's ETW events.
