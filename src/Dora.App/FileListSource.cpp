@@ -191,6 +191,27 @@ namespace dora::app
         set(m_cursor, true);
     }
 
+    void FileListSource::ApplyFolderSizes(std::unordered_map<std::wstring, std::uint64_t> const& sizes)
+    {
+        if (!m_entries || sizes.empty()) return;
+        auto updated = std::make_shared<EntryList>(*m_entries);
+        for (std::size_t i = 0; i < updated->size(); ++i)
+        {
+            auto& entry = (*updated)[i];
+            if (!entry.is_directory()) continue;
+            std::wstring key = entry.name;
+            ::CharUpperBuffW(key.data(), static_cast<DWORD>(key.size()));
+            const auto found = sizes.find(key);
+            if (found == sizes.end()) continue;
+            entry.size = found->second;
+            entry.sized = true;
+            if (i < m_items.size() && m_items[i])
+                winrt::get_self<winrt::Dora::implementation::FileItem>(m_items[i].as<winrt::Dora::FileItem>())
+                    ->SetSize(winrt::hstring{ ::dora::core::format_size(entry.size) });
+        }
+        m_entries = std::move(updated);
+    }
+
     std::uint32_t FileListSource::Size() const noexcept
     {
         return static_cast<std::uint32_t>(m_entries->size());

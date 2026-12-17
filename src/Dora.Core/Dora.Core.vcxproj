@@ -48,6 +48,7 @@
     <ClInclude Include="include\dora\core\split_layout.h" />
     <ClInclude Include="include\dora\core\watcher.h" />
     <ClInclude Include="include\dora\core\undo.h" />
+    <ClInclude Include="include\dora\core\folder_size.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\enumerate.cpp" />
@@ -60,6 +61,7 @@
     <ClCompile Include="src\split_layout.cpp" />
     <ClCompile Include="src\watcher.cpp" />
     <ClCompile Include="src\undo.cpp" />
+    <ClCompile Include="src\folder_size.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

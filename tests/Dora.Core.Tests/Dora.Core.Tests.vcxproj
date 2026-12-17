@@ -53,6 +53,7 @@
     <ClCompile Include="split_layout_tests.cpp" />
     <ClCompile Include="watcher_tests.cpp" />
     <ClCompile Include="undo_tests.cpp" />
+    <ClCompile Include="folder_size_tests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Dora.Core\Dora.Core.vcxproj">

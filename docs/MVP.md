@@ -39,7 +39,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 - [M] ✅ Light / dark theme following the system, Mica backdrop
 - [S] Group by (type, date, size)
 - [S] Per-folder remembered view settings
-- [S] Folder sizes (calculated in the background, cancellable)
+- [S] ✅ Folder sizes (calculated in the background, cancellable) — 2026-12-17
 - [L] List / tiles / gallery views
 
 ## 3. Locations Dora can open

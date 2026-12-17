@@ -15,6 +15,7 @@ namespace dora::core
         std::uint32_t attributes = 0;     // FILE_ATTRIBUTE_* flags
         std::uint32_t tag = 0;            // places that are not folders (Recycle Bin...): 1-based index of
                                           // the item's shell identity; 0 for ordinary files (fits in padding)
+        bool sized = false;               // a directory whose `size` has been measured (folder sizes)
 
         [[nodiscard]] bool is_directory() const noexcept { return (attributes & 0x10u) != 0; }   // FILE_ATTRIBUTE_DIRECTORY
         [[nodiscard]] bool is_hidden() const noexcept { return (attributes & 0x2u) != 0; }       // FILE_ATTRIBUTE_HIDDEN

@@ -58,7 +58,7 @@ namespace winrt::Dora::implementation
         m_stem = hstring{ name.substr(0, name.size() - ext.size()) };
         m_extension = show_extension ? hstring{ ext } : hstring{};
         m_modified = entry.last_write == 0 ? hstring{} : hstring{ ::dora::core::format_relative_date(entry.last_write, now_ticks) };
-        m_size = entry.is_directory() ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
+        m_size = entry.is_directory() && !entry.sized ? hstring{} : hstring{ ::dora::core::format_size(entry.size) };
         m_glyph = GlyphFor(entry);
         m_created = entry.creation == 0 ? hstring{} : hstring{ ::dora::core::format_relative_date(entry.creation, now_ticks) };
         m_typeName = hstring{ type_name };
@@ -99,6 +99,13 @@ namespace winrt::Dora::implementation
         m_thumbnail = source;
         m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Thumbnail" });
         m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ShowTileGlyph" });
+    }
+
+    void FileItem::SetSize(hstring const& size)
+    {
+        if (m_size == size) return;
+        m_size = size;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Size" });
     }
 
     void FileItem::SetFolderFilled()

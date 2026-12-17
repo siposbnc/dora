@@ -13,6 +13,7 @@
 #include "Places.h"
 #include "Diagnostics.h"
 #include "ThumbnailHost.h"
+#include "FolderSizes.h"
 #include <limits>
 
 #include <winternl.h>
@@ -1184,6 +1185,7 @@ namespace winrt::Dora::implementation
     {
         tab->stop.request_stop();
         tab->stop = std::stop_source{};
+        if (!silent) tab->sizes_stop.request_stop(); // another folder: its sizes are no longer wanted
         tab->silent = silent;
         tab->load_start = clock::now();
         const auto generation = ++tab->generation;
@@ -1428,6 +1430,14 @@ namespace winrt::Dora::implementation
 
     void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete, bool preserve_view)
     {
+        if (complete && snapshot && m_scoped == 0) // once (not again in the WithPane call below)
+        {
+            // Folder sizes: what is known shows at once; the rest is measured in the background.
+            snapshot = WithKnownSizes(*tab, std::move(snapshot));
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), tab]() {
+                if (auto self = weak.get()) self->StartFolderSizes(tab);
+            });
+        }
         if (complete && tab->header_glyph)
         {
             // Empty or not decides the tab's folder glyph (outline / solid).
@@ -1588,6 +1598,101 @@ namespace winrt::Dora::implementation
         if (auto* pane = self->PaneShowing(*tab)) pane->TimingText.Text(tab->timing);
         self->Log(L"sort\titems=%zu\tsort_ms=%.1f\ttotal_ms=%.1f\n", sorted->size(), ms(done - start),
                   ms(clock::now() - start));
+    }
+
+    // ---- folder sizes ---------------------------------------------------------------------------
+
+    namespace
+    {
+        bool wants_folder_sizes(TabState const& tab)
+        {
+            return tab.search.empty() && app::folder_sizes::Measurable(tab.path);
+        }
+    }
+
+    app::EntrySnapshot MainWindow::WithKnownSizes(TabState const& tab, app::EntrySnapshot snapshot) const
+    {
+        if (!m_folderSizes || !snapshot || !wants_folder_sizes(tab)) return snapshot;
+        std::shared_ptr<app::EntryList> updated;
+        for (std::size_t i = 0; i < snapshot->size(); ++i)
+        {
+            auto const& entry = (*snapshot)[i];
+            if (!entry.is_directory() || entry.sized) continue;
+            auto known = app::folder_sizes::Cached(join(tab.path, entry.name));
+            if (!known) continue;
+            if (!updated) updated = std::make_shared<app::EntryList>(*snapshot);
+            (*updated)[i].size = known->size.bytes;
+            (*updated)[i].sized = true;
+        }
+        return updated ? updated : snapshot;
+    }
+
+    void MainWindow::StartFolderSizes(TabPtr const& tab)
+    {
+        tab->sizes_stop.request_stop();
+        if (!m_folderSizes || !tab->entries || !wants_folder_sizes(*tab)) return;
+        // Folders not measured lately, in the order they are listed (what is on screen first).
+        std::vector<std::wstring> paths;
+        for (auto const& entry : *tab->entries)
+        {
+            if (!entry.is_directory()) continue;
+            auto path = join(tab->path, entry.name);
+            if (auto known = app::folder_sizes::Cached(path); known && app::folder_sizes::Fresh(*known)) continue;
+            paths.push_back(std::move(path));
+        }
+        if (paths.empty()) return;
+        tab->sizes_stop = std::stop_source{};
+        app::folder_sizes::Measure(std::move(paths), tab->sizes_stop.get_token(),
+                                   [weak = get_weak(), dispatcher = m_dispatcher, weak_tab = std::weak_ptr<TabState>(tab),
+                                    generation = tab->generation](app::folder_sizes::Results results, bool done) {
+                                       dispatcher.TryEnqueue([weak, weak_tab, generation, results = std::move(results), done]() {
+                                           auto self = weak.get();
+                                           auto tab = weak_tab.lock();
+                                           if (self && tab) self->ApplyFolderSizes(tab, generation, results, done);
+                                       });
+                                   });
+    }
+
+    void MainWindow::ApplyFolderSizes(TabPtr const& tab, std::uint64_t generation,
+                                      std::vector<std::pair<std::wstring, core::FolderSize>> const& results, bool done)
+    {
+        if (!tab->entries || tab->path.empty()) return;
+        // Results are keyed by name: they still apply after a live update of the same folder,
+        // but not after going elsewhere (the paths no longer match).
+        std::unordered_map<std::wstring, std::uint64_t> by_name;
+        const auto prefix = join(tab->path, L"");
+        for (auto const& [path, size] : results)
+        {
+            if (path.size() <= prefix.size() || ::CompareStringOrdinal(path.c_str(), static_cast<int>(prefix.size()), prefix.c_str(),
+                                                                       static_cast<int>(prefix.size()), TRUE) != CSTR_EQUAL)
+                continue;
+            std::wstring name = path.substr(prefix.size());
+            ::CharUpperBuffW(name.data(), static_cast<DWORD>(name.size()));
+            by_name[std::move(name)] = size.bytes;
+        }
+        if (!by_name.empty())
+        {
+            auto updated = std::make_shared<app::EntryList>(*tab->entries);
+            for (auto& entry : *updated)
+            {
+                if (!entry.is_directory()) continue;
+                std::wstring key = entry.name;
+                ::CharUpperBuffW(key.data(), static_cast<DWORD>(key.size()));
+                if (auto it = by_name.find(key); it != by_name.end())
+                {
+                    entry.size = it->second;
+                    entry.sized = true;
+                }
+            }
+            tab->entries = updated; // the filter cache follows (it compares this pointer)
+            if (auto* pane = PaneShowing(*tab))
+            {
+                pane->source->ApplyFolderSizes(by_name);
+                WithPane(*pane, [&]() { UpdateCounts(); }); // selection size; the details panel follows
+            }
+        }
+        // Sorted by size: put the folders in their place once all are measured.
+        if (done && tab->sort.key == core::SortKey::Size && tab->generation == generation) ResortAsync(tab);
     }
 
     void MainWindow::SetSort(core::SortKey key)
@@ -1755,7 +1860,7 @@ namespace winrt::Dora::implementation
                 if (auto e = m_source->EntryAt(static_cast<std::uint32_t>(i)))
                 {
                     ++selected;
-                    if (!e->is_directory())
+                    if (!e->is_directory() || e->sized) // folders count once their size is measured
                     {
                         ++selected_files;
                         bytes += e->size;
@@ -1763,7 +1868,7 @@ namespace winrt::Dora::implementation
                 }
             }
         }
-        // Folder sizes are not known (yet), so only show a size when files are part of the selection.
+        // Only sizes that are known: files, and folders once measured.
         std::wstring selection;
         if (selected) selection = group_digits(selected) + L" selected";
         if (selected_files) selection += L" · " + core::format_size(bytes);
@@ -3926,6 +4031,7 @@ namespace winrt::Dora::implementation
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             m_pinnedFolded = read(L"pinnedFolded", false);
             m_detailsPanel = read(L"detailsPanel", false);
+            m_folderSizes = read(L"folderSizes", true);
             m_detailsWidth = std::clamp(static_cast<double>(read_int(L"detailsWidth", 300)), min_details_width, max_details_width);
             m_drivesFolded = read(L"drivesFolded", false);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
@@ -4197,9 +4303,15 @@ namespace winrt::Dora::implementation
         {
             std::size_t folders = 0, files = 0;
             std::uint64_t bytes = 0;
+            bool all_sized = true;
             for (auto const& e : picked)
             {
-                if (e.is_directory()) ++folders;
+                if (e.is_directory())
+                {
+                    ++folders;
+                    if (e.sized) bytes += e.size;
+                    else all_sized = false;
+                }
                 else
                 {
                     ++files;
@@ -4212,7 +4324,7 @@ namespace winrt::Dora::implementation
             if (picked.front().is_directory()) pane.DetailsGlyph.Foreground(dora_brush(L"DoraFolderBrush"));
             pane.DetailsCount.Visibility(Visibility::Visible);
             pane.DetailsCountText.Text(group_digits(picked.size()));
-            if (files) add_fact(folders ? L"Size of files" : L"Size", core::format_size(bytes));
+            if (files || (folders && all_sized)) add_fact(folders && !all_sized ? L"Size of files" : L"Size", core::format_size(bytes));
             return;
         }
 
@@ -4232,6 +4344,19 @@ namespace winrt::Dora::implementation
         pane.DetailsGlyph.Glyph(FileItem::GlyphFor(e));
         if (e.is_directory()) pane.DetailsGlyph.Foreground(dora_brush(L"DoraFolderBrush"));
         if (!e.is_directory() && !place) add_fact(L"Size", core::format_size(e.size));
+        if (e.is_directory() && e.sized && !place)
+        {
+            add_fact(L"Size", core::format_size(e.size));
+            if (auto known = app::folder_sizes::Cached(join(m_active->path, e.name)))
+            {
+                std::size_t inner_folders = static_cast<std::size_t>(known->size.folders), inner_files = static_cast<std::size_t>(known->size.files);
+                std::wstring text;
+                if (inner_folders) text += group_digits(inner_folders) + (inner_folders == 1 ? L" folder" : L" folders");
+                if (inner_folders && inner_files) text += L", ";
+                if (inner_files) text += group_digits(inner_files) + (inner_files == 1 ? L" file" : L" files");
+                add_fact(L"Contains", text.empty() ? std::wstring{ L"Empty" } : text);
+            }
+        }
         if (e.last_write) add_fact(L"Modified", core::format_relative_date(e.last_write, now));
         if (e.creation) add_fact(L"Created", core::format_relative_date(e.creation, now));
         if (!place) add_fact(L"Attributes", attribute_words(e.attributes));
@@ -4559,6 +4684,7 @@ namespace winrt::Dora::implementation
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"pinnedFolded", box_value(m_pinnedFolded));
             values.Insert(L"detailsPanel", box_value(m_detailsPanel));
+            values.Insert(L"folderSizes", box_value(m_folderSizes));
             values.Insert(L"detailsWidth", box_value(static_cast<std::int32_t>(m_detailsWidth)));
             values.Insert(L"drivesFolded", box_value(m_drivesFolded));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
@@ -5056,6 +5182,7 @@ namespace winrt::Dora::implementation
         auto hidden = check(L"Hidden files", m_showHidden);
         auto system = check(L"Protected system files", m_showSystem);
         auto extensions = check(L"File extensions", m_showExtensions);
+        auto sizes = check(L"Folder sizes (this PC's drives)", m_folderSizes);
 
         panel.Children().Append(heading(L"LOOK"));
         RadioButtons theme;
@@ -5279,6 +5406,15 @@ namespace winrt::Dora::implementation
         self->m_startFolder = trim_trailing_slash(std::wstring{ folder.Text() });
         self->m_theme = std::max(0, theme.SelectedIndex());
         self->m_mica = mica.IsChecked().Value();
+        if (const bool on = sizes.IsChecked().Value(); on != self->m_folderSizes)
+        {
+            self->m_folderSizes = on;
+            for (auto const& t : self->m_tabs)
+            {
+                t->sizes_stop.request_stop();
+                if (on && t->loaded) self->StartFolderSizes(t);
+            }
+        }
         self->ApplyViewOptions(hidden.IsChecked().Value(), system.IsChecked().Value(), extensions.IsChecked().Value()); // saves too
         self->SaveSettings();
         self->ApplyTheme();

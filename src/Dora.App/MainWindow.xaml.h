@@ -6,6 +6,7 @@
 #include "Places.h"
 #include "PreviewHost.h"
 
+#include "dora/core/folder_size.h"
 #include "dora/core/session.h"
 #include "dora/core/keymap.h"
 #include "dora/core/sort.h"
@@ -69,6 +70,10 @@ namespace winrt::Dora::implementation
         // Live updates: watches watched_path while the tab shows it.
         std::unique_ptr<::dora::core::DirectoryWatcher> watcher;
         std::wstring watched_path;
+
+        // Folder sizes being measured for this listing (stopped on navigation and on close).
+        std::stop_source sizes_stop;
+        ~TabState() { sizes_stop.request_stop(); }
     };
 
     struct ClosedTab
@@ -473,6 +478,10 @@ namespace winrt::Dora::implementation
         void UpdateDetails(); // the active (or WithPane) split's panel
         fire_and_forget LoadDetailsPreviewAsync(std::uint32_t pane_id, std::uint64_t generation, std::wstring path, bool folder, bool text);
         bool m_detailsPanel = false;
+        bool m_folderSizes = true;        // measure folder sizes for the Size column (Settings)
+        ::dora::app::EntrySnapshot WithKnownSizes(TabState const& tab, ::dora::app::EntrySnapshot snapshot) const;
+        void StartFolderSizes(TabPtr const& tab);
+        void ApplyFolderSizes(TabPtr const& tab, std::uint64_t generation, std::vector<std::pair<std::wstring, ::dora::core::FolderSize>> const& results, bool done);
         double m_detailsWidth = 300;      // the panel's width (dragged at its left edge; saved)
         void HookDetailsGrip(Pane& pane);
         double DetailsWidthFor(double card_width) const; // the panel's width in a split this wide

@@ -62,6 +62,10 @@ namespace dora::app
         // The row whose name is being edited in place hides its own name meanwhile.
         void SetRenaming(std::int32_t index, bool renaming);
 
+        // Folder sizes measured since the last Reset: the rows show them, in place (no Reset, so
+        // scrolling and selection are untouched). Keyed by upper-case name. UI thread.
+        void ApplyFolderSizes(std::unordered_map<std::wstring, std::uint64_t> const& sizes);
+
         // Row that shows the keyboard-cursor outline (-1 = none).
         void SetCursor(std::int32_t index);
 

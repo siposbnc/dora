@@ -107,6 +107,7 @@
     <ClInclude Include="Diagnostics.h" />
     <ClInclude Include="ThumbnailHost.h" />
     <ClInclude Include="PreviewHost.h" />
+    <ClInclude Include="FolderSizes.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -133,6 +134,7 @@
     <ClCompile Include="Diagnostics.cpp" />
     <ClCompile Include="ThumbnailHost.cpp" />
     <ClCompile Include="PreviewHost.cpp" />
+    <ClCompile Include="FolderSizes.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>

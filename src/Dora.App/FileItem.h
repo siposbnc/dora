@@ -44,6 +44,9 @@ namespace winrt::Dora::implementation
         // (empty ones keep the outline).
         void SetFolderFilled();
 
+        // UI thread. Folders: their measured size arrives later (folder sizes).
+        void SetSize(hstring const& size);
+
         // UI thread. Swaps the placeholder glyph for the real icon.
         void SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon);
 

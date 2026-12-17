@@ -12,3 +12,9 @@
   - Fixed: WinUI takes every mouse click over its own window, child windows included, so the preview never got the mouse. The preview is now its own borderless window laid over the panel (it follows the window when moved or resized). The wheel scrolls it; a click gives it the keyboard (Page Down, arrows) and Dora's window keeps its active look. Tried: wheel, scrollbar drag, Page Down, moving the window.
 - Resizing the panel closed it, and it could not be reopened.
   - Fixed: the panel hid itself whenever the list would get narrower than 600 px, so a wide panel (or a smaller window) made it vanish while the toggle still showed "on". Now it gives way instead (down to 240 px) and the list keeps 520 px; only a split too narrow even for that hides it. The drag handle is the panel's first 10 px.
+
+### Folder sizes (2026-12-17)
+- Folder sizes (MVP.md, views).
+  - Done: in folders on this PC's own drives, each folder's size (everything inside, at any depth) fills the Size column as it is measured in the background, one folder at a time at low disk priority; the list does not move meanwhile. Leaving the folder stops it. Sorting by size puts folders in order once all are measured; selecting folders adds their size to the footer and the details panel (Size, and "Contains: 1 folder, 300 files"). Links/junctions are not followed; cloud-only folders are not opened (that would download them); network places are skipped. Results are kept 2 minutes, so coming back is instant. Settings > Show > Folder sizes turns it off. Design system: FileRow.
+  - Known limit: a change deep inside a sub-folder is not noticed until the size is older than 2 minutes and the folder is opened again.
+
