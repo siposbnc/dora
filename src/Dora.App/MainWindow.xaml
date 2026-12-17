@@ -688,10 +688,11 @@
                 </MenuFlyout>
             </Button.Flyout>
         </Button>
-        <!-- The command palette (design system: CommandPalette), Ctrl+Shift+P. Shown at the top centre. -->
+        <!-- The command palette (design system: CommandPalette), Ctrl+Shift+P. Shown at the top centre,
+             over the window dimmed with the dialog smoke. -->
         <Button x:Name="PaletteHost" Visibility="Collapsed">
             <Button.Flyout>
-                <Flyout x:Name="PaletteFlyout" Placement="Bottom" Opened="OnPaletteOpened" Closed="OnPaletteClosed">
+                <Flyout x:Name="PaletteFlyout" Placement="Bottom" LightDismissOverlayMode="On" Opened="OnPaletteOpened" Closed="OnPaletteClosed">
                     <Flyout.FlyoutPresenterStyle>
                         <Style TargetType="FlyoutPresenter">
                             <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />

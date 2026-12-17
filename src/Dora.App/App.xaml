@@ -215,6 +215,8 @@
             <StaticResource x:Key="ContentDialogForeground" ResourceKey="DoraTextBrush" />
             <StaticResource x:Key="ContentDialogSeparatorBorderBrush" ResourceKey="DoraClearBrush" />
             <StaticResource x:Key="ContentDialogSmokeFill" ResourceKey="DoraSmokeBrush" />
+            <!-- Behind the command palette (the only flyout with LightDismissOverlayMode="On"). -->
+            <StaticResource x:Key="FlyoutLightDismissOverlayBackground" ResourceKey="DoraSmokeBrush" />
             <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
                 <Setter Property="CornerRadius" Value="14" />
                 <Setter Property="PrimaryButtonStyle" Value="{StaticResource DoraPrimaryButton}" />
