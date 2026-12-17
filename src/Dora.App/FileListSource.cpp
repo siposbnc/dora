@@ -78,6 +78,7 @@ namespace dora::app
         m_entries = entries ? std::move(entries) : std::make_shared<const EntryList>();
         m_items.clear();
         m_items.resize(m_entries->size());
+        m_fillQueue.clear(); // folder checks for the previous rows
         // Thumbnails still queued for the previous contents are not wanted any more.
         ++m_thumbGeneration;
         if (m_thumbSize > 0) ::dora::app::ThumbnailHost::Instance().SetGeneration(m_thumbGeneration);
@@ -121,6 +122,7 @@ namespace dora::app
                     item->SetIcon(icon);
                 }
             }
+            if (entry.is_directory() && entry.tag == 0) RequestFolderFill(entry, item);
             if (m_thumbSize > 0) RequestThumbnail(entry, item);
             if (IsChecked(index)) item->SetChecked(true);
             if (static_cast<std::int32_t>(index) == m_cursor) item->SetCursor(true);
@@ -268,5 +270,84 @@ namespace dora::app
                     if (auto strong = weak_item.get()) strong->SetThumbnail(bitmap);
                 });
             });
+    }
+
+    namespace
+    {
+        // Whether a folder holds anything (one directory read; stops at the first entry).
+        bool folder_has_content(std::wstring const& path)
+        {
+            std::wstring pattern = path;
+            if (!pattern.empty() && pattern.back() != L'\\') pattern += L'\\';
+            pattern += L'*';
+            WIN32_FIND_DATAW data{};
+            HANDLE find = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0);
+            if (find == INVALID_HANDLE_VALUE) return false; // empty, or not readable: the outline
+            bool any = false;
+            do
+            {
+                const std::wstring_view name{ data.cFileName };
+                if (name != L"." && name != L"..")
+                {
+                    any = true;
+                    break;
+                }
+            } while (::FindNextFileW(find, &data));
+            ::FindClose(find);
+            return any;
+        }
+    }
+
+    void FileListSource::RequestFolderFill(::dora::core::FileEntry const& entry,
+                                           winrt::com_ptr<winrt::Dora::implementation::FileItem> const& item)
+    {
+        // Never read cloud folders that are not on this device (that would fetch them) or offline ones.
+        constexpr std::uint32_t offline = 0x1000, recall_on_open = 0x40000, recall_on_access = 0x400000;
+        if (entry.is_online_only() || (entry.attributes & (offline | recall_on_open | recall_on_access))) return;
+        std::wstring full = m_folder;
+        if (!full.empty() && full.back() != L'\\') full += L'\\';
+        full += entry.name;
+        std::wstring key = std::to_wstring(entry.last_write) + L"|" + full;
+        if (auto it = m_hasContent.find(key); it != m_hasContent.end())
+        {
+            if (it->second) item->SetFolderFilled(); // known: no outline-then-solid flicker
+            return;
+        }
+        m_fillQueue.push_back({ std::move(full), std::move(key), winrt::weak_ref<winrt::Dora::implementation::FileItem>{ item } });
+        if (m_fillRunning) return;
+        m_fillRunning = true;
+        // Once the list has made this pass's rows, so they go as one batch.
+        m_dispatcher.TryEnqueue(winrt::Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak()]() {
+            if (auto self = weak.get()) self->RunFillQueue();
+        });
+    }
+
+    winrt::fire_and_forget FileListSource::RunFillQueue()
+    {
+        auto strong = get_strong();
+        while (!m_fillQueue.empty())
+        {
+            auto batch = std::move(m_fillQueue);
+            m_fillQueue.clear();
+            std::vector<std::wstring> paths;
+            paths.reserve(batch.size());
+            for (auto const& job : batch) paths.push_back(job.path);
+
+            co_await winrt::resume_background();
+            std::vector<char> has(paths.size());
+            for (std::size_t i = 0; i < paths.size(); ++i) has[i] = folder_has_content(paths[i]);
+            co_await wil::resume_foreground(m_dispatcher);
+
+            if (m_hasContent.size() > 20000) m_hasContent.clear(); // bounded
+            for (std::size_t i = 0; i < batch.size(); ++i)
+            {
+                m_hasContent.insert_or_assign(batch[i].key, has[i] != 0);
+                if (has[i])
+                {
+                    if (auto item = batch[i].item.get()) item->SetFolderFilled();
+                }
+            }
+        }
+        m_fillRunning = false;
     }
 }

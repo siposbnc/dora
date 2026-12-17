@@ -12,16 +12,8 @@
             <ItemsPanelTemplate x:Key="DetailsPanel">
                 <ItemsStackPanel />
             </ItemsPanelTemplate>
-            <!-- Icon views: same list control, tiles instead of rows (see MainWindow::ApplyView). -->
-            <ItemsPanelTemplate x:Key="SmallTilesPanel">
-                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="100" ItemHeight="112" />
-            </ItemsPanelTemplate>
-            <ItemsPanelTemplate x:Key="MediumTilesPanel">
-                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="132" ItemHeight="150" />
-            </ItemsPanelTemplate>
-            <ItemsPanelTemplate x:Key="LargeTilesPanel">
-                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="188" ItemHeight="212" />
-            </ItemsPanelTemplate>
+            <!-- Icons and Columns: same list control; their ItemsWrapGrid panels are made in code with
+                 the zoom's tile size (MainWindow::ApplyView). -->
             <Style x:Key="TileItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                 <Setter Property="MinHeight" Value="0" />
                 <Setter Property="Padding" Value="0" />
@@ -42,12 +34,12 @@
                             Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
                     <!-- Glyph until the thumbnail (or the file's own icon, from Dora.ShellHost) arrives. -->
                     <Viewbox Margin="10" Visibility="{x:Bind ShowTileGlyph, Mode=OneWay}">
-                        <FontIcon Glyph="{x:Bind Glyph}" Foreground="{x:Bind IconBrush}" />
+                        <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" Foreground="{x:Bind IconBrush}" />
                     </Viewbox>
                     <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" />
                     <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick" HorizontalAlignment="Left"
                             VerticalAlignment="Top" Margin="-4,-6,0,0"
-                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
+                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}" Visibility="{x:Bind ShowCheck, Mode=OneWay}"
                             IsTabStop="False" AutomationProperties.Name="Remove from selection">
                         <Button.OpacityTransition>
                             <ScalarTransition Duration="0:0:0.15" />
@@ -98,7 +90,7 @@
                         </Grid.ColumnDefinitions>
                         <!-- Checkmark: only on rows of a multi-selection. Click it to drop that row. -->
                         <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick"
-                                Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}"
+                                Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}" Visibility="{x:Bind ShowCheck, Mode=OneWay}"
                                 IsTabStop="False" AutomationProperties.Name="Remove from selection">
                             <Button.OpacityTransition>
                                 <ScalarTransition Duration="0:0:0.15" />
@@ -108,7 +100,7 @@
                             </Border>
                         </Button>
                         <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
-                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Foreground="{x:Bind IconBrush}"
+                            <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="16" Foreground="{x:Bind IconBrush}"
                                       Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
                             <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
                         </Grid>
@@ -129,6 +121,48 @@
                                FontFamily="Consolas" Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
                     <TextBlock Grid.Column="6" Text="{x:Bind Size}" FontSize="12" VerticalAlignment="Center"
                                HorizontalAlignment="Right" Foreground="{StaticResource DoraFaintBrush}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- Columns view: names only, flowing top to bottom into columns that scroll sideways. -->
+            <Style x:Key="ColumnsItemStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="8,0,10,0" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="CornerRadius" Value="9" />
+                <Setter Property="UseSystemFocusVisuals" Value="False" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            </Style>
+            <DataTemplate x:Key="ColumnsTemplate" x:DataType="local:FileItem">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="20" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.ColumnSpan="3" Margin="-8,0,-10,0" CornerRadius="9" BorderThickness="1"
+                            BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False" Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
+                    <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick"
+                            Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}" Visibility="{x:Bind ShowCheck, Mode=OneWay}"
+                            IsTabStop="False" AutomationProperties.Name="Remove from selection">
+                        <Button.OpacityTransition>
+                            <ScalarTransition Duration="0:0:0.15" />
+                        </Button.OpacityTransition>
+                        <Border Width="16" Height="16" CornerRadius="5" Background="{ThemeResource DoraPaneCheckBrush}">
+                            <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
+                        </Border>
+                    </Button>
+                    <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
+                        <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="16" Foreground="{x:Bind IconBrush}"
+                                  Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
+                        <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
+                    </Grid>
+                    <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                               Foreground="{StaticResource DoraTextBrush}">
+                        <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
+                    </TextBlock>
                 </Grid>
             </DataTemplate>
 
@@ -167,7 +201,7 @@
                         </TabView.TabStripFooter>
                     </TabView>
 
-                    <Grid x:Name="Card" Grid.Row="1" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}"
+                    <Grid x:Name="Card" Grid.Row="1" CornerRadius="14" Background="{StaticResource DoraSurfaceBrush}" BackgroundSizing="OuterBorderEdge"
                           BorderThickness="1" BorderBrush="{StaticResource DoraClearBrush}" AllowDrop="True">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -395,18 +429,45 @@
                                    VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
                                    MaxWidth="420" TextAlignment="Center" />
 
-                        <!-- Footer: counts, selection, timings -->
-                        <Grid Grid.Row="3" Padding="30,10,30,14" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
+                        <!-- Footer: counts, selection, free space, the view chip (design system: ViewControl) -->
+                        <Grid Grid.Row="3" Padding="30,6,16,8" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
                               CornerRadius="0,0,14,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock x:Name="CountText" FontSize="12" Foreground="{StaticResource DoraFaintBrush}" />
-                            <TextBlock x:Name="SelectionText" Grid.Column="1" FontSize="12" Foreground="{StaticResource DoraTextBrush}" />
-                            <TextBlock x:Name="TimingText" Grid.Column="2" FontSize="12" Foreground="{StaticResource DoraFaintBrush}"
+                            <TextBlock x:Name="CountText" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource DoraFaintBrush}" />
+                            <TextBlock x:Name="SelectionText" Grid.Column="1" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource DoraTextBrush}" />
+                            <TextBlock x:Name="TimingText" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource DoraFaintBrush}"
                                        TextTrimming="CharacterEllipsis" />
+                            <Button x:Name="ViewButton" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Height="28" Padding="8,0"
+                                    CornerRadius="7" AutomationProperties.Name="View and zoom">
+                                <!-- The icon is drawn with paths, so the label keeps the same colour as it on hover;
+                                     while the panel is open both turn accent (UpdateViewControls). -->
+                                <Button.Resources>
+                                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraMutedBrush" />
+                                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraMutedBrush" />
+                                </Button.Resources>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                        <Viewbox>
+                                            <Grid Width="16" Height="16">
+                                                <Path x:Name="ViewChipIcons" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                                      StrokeLineJoin="Round" Data="M2.5,2.5 H7 V7 H2.5 Z M9,2.5 H13.5 V7 H9 Z M2.5,9 H7 V13.5 H2.5 Z M9,9 H13.5 V13.5 H9 Z" />
+                                                <Path x:Name="ViewChipColumns" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"
+                                                      Data="M2,4 H6.5 M2,8 H6.5 M2,12 H6.5 M9.5,4 H14 M9.5,8 H14 M9.5,12 H14" />
+                                                <Path x:Name="ViewChipDetails" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"
+                                                      Data="M2.5,4 H3 M5.5,4 H13.5 M2.5,8 H3 M5.5,8 H13.5 M2.5,12 H3 M5.5,12 H13.5" />
+                                            </Grid>
+                                        </Viewbox>
+                                    </Grid>
+                                    <TextBlock x:Name="ViewChipText" FontSize="12" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </Grid>
 
                         <!-- While a tab is dragged over this split: the half it would become (or the
@@ -489,9 +550,11 @@
                 <MenuFlyout x:Name="ViewMenu" Placement="BottomEdgeAlignedRight">
                     <MenuFlyoutSubItem Text="View">
                         <RadioMenuFlyoutItem x:Name="ViewDetailsItem" Text="Details" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+6" Click="OnViewModeClick" Tag="0" />
-                        <RadioMenuFlyoutItem x:Name="ViewSmallItem" Text="Small icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+4" Click="OnViewModeClick" Tag="1" />
-                        <RadioMenuFlyoutItem x:Name="ViewMediumItem" Text="Medium icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
-                        <RadioMenuFlyoutItem x:Name="ViewLargeItem" Text="Large icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+2" Click="OnViewModeClick" Tag="3" />
+                        <RadioMenuFlyoutItem x:Name="ViewColumnsItem" Text="Columns" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+5" Click="OnViewModeClick" Tag="1" />
+                        <RadioMenuFlyoutItem x:Name="ViewIconsItem" Text="Icons" GroupName="DoraView" KeyboardAcceleratorTextOverride="Ctrl+Shift+3" Click="OnViewModeClick" Tag="2" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem x:Name="ZoomInItem" Text="Bigger" KeyboardAcceleratorTextOverride="Ctrl+=" Click="OnZoomInClick" />
+                        <MenuFlyoutItem x:Name="ZoomOutItem" Text="Smaller" KeyboardAcceleratorTextOverride="Ctrl+-" Click="OnZoomOutClick" />
                     </MenuFlyoutSubItem>
                     <MenuFlyoutSubItem x:Name="SplitMenu" Text="Split">
                         <MenuFlyoutItem x:Name="SplitRightItem" Text="Split right" Click="OnSplitRightClick" />
@@ -515,6 +578,106 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" Foreground="{StaticResource DoraMutedBrush}" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuFlyout>
+            </Button.Flyout>
+        </Button>
+        <!-- The view panel behind each split's view chip (design system: ViewControl). One panel,
+             shown at the clicked chip; it acts on the active split's view (the view is window-wide). -->
+        <Button x:Name="ViewHost" Visibility="Collapsed">
+            <Button.Flyout>
+                <Flyout x:Name="ViewFlyout" Placement="TopEdgeAlignedRight" Opened="OnViewFlyoutOpened" Closed="OnViewFlyoutClosed">
+                    <Flyout.FlyoutPresenterStyle>
+                        <Style TargetType="FlyoutPresenter">
+                            <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />
+                            <Setter Property="BorderBrush" Value="{StaticResource DoraOverlayBorderBrush}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="CornerRadius" Value="12" />
+                            <Setter Property="Padding" Value="6,10,10,8" />
+                            <Setter Property="MinWidth" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </Flyout.FlyoutPresenterStyle>
+                    <Grid x:Name="ViewPanel" Width="218" ColumnSpacing="6" Background="Transparent">
+                        <Grid.Resources>
+                            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+                            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+                            <Style x:Key="ViewModeButton" TargetType="Button" BasedOn="{StaticResource DoraQuietButton}">
+                                <Setter Property="Foreground" Value="{StaticResource DoraTextBrush}" />
+                                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="CornerRadius" Value="7" />
+                            </Style>
+                        </Grid.Resources>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="28" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.ColumnSpan="2" Padding="10,2,4,10">
+                            <TextBlock Text="VIEW" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Bottom" />
+                            <TextBlock x:Name="ViewValueText" FontSize="12" HorizontalAlignment="Right" Foreground="{StaticResource DoraTextBrush}" />
+                        </Grid>
+                        <StackPanel Grid.Row="1" Spacing="2" VerticalAlignment="Top">
+                            <Button x:Name="ViewModeIcons" Style="{StaticResource ViewModeButton}" Click="OnViewModeClick" Tag="2">
+                                <Grid ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Path x:Name="ViewModeIconsPath" Width="16" Height="16" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4" StrokeLineJoin="Round"
+                                          Data="M2.5,2.5 H7 V7 H2.5 Z M9,2.5 H13.5 V7 H9 Z M2.5,9 H7 V13.5 H2.5 Z M9,9 H13.5 V13.5 H9 Z" />
+                                    <TextBlock Grid.Column="1" Text="Icons" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="ViewModeIconsZoom" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Opacity="0.8" />
+                                </Grid>
+                            </Button>
+                            <Button x:Name="ViewModeColumns" Style="{StaticResource ViewModeButton}" Click="OnViewModeClick" Tag="1">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <Path x:Name="ViewModeColumnsPath" Width="16" Height="16" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M2,4 H6.5 M2,8 H6.5 M2,12 H6.5 M9.5,4 H14 M9.5,8 H14 M9.5,12 H14" />
+                                    <TextBlock Text="Columns" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ViewModeDetails" Style="{StaticResource ViewModeButton}" Click="OnViewModeClick" Tag="0">
+                                <StackPanel Orientation="Horizontal" Spacing="12">
+                                    <Path x:Name="ViewModeDetailsPath" Width="16" Height="16" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M2.5,4 H3 M5.5,4 H13.5 M2.5,8 H3 M5.5,8 H13.5 M2.5,12 H3 M5.5,12 H13.5" />
+                                    <TextBlock Text="Details" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                        <!-- Stops, bottom to top: Details, Columns, then the icon sizes. -->
+                        <Slider x:Name="ViewSlider" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Height="150" Minimum="0" Maximum="9"
+                                StepFrequency="1" SnapsTo="StepValues" TickFrequency="1" TickPlacement="None" IsThumbToolTipEnabled="False"
+                                HorizontalAlignment="Center" ValueChanged="OnViewSliderChanged" AutomationProperties.Name="Size"
+                                FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0">
+                            <Slider.Resources>
+                                <StaticResource x:Key="SliderTrackFill" ResourceKey="DoraTrackBrush" />
+                                <StaticResource x:Key="SliderTrackFillPointerOver" ResourceKey="DoraTrackBrush" />
+                                <StaticResource x:Key="SliderTrackFillPressed" ResourceKey="DoraTrackBrush" />
+                                <StaticResource x:Key="SliderTrackValueFill" ResourceKey="DoraAccentBrush" />
+                                <StaticResource x:Key="SliderTrackValueFillPointerOver" ResourceKey="DoraAccentHoverBrush" />
+                                <StaticResource x:Key="SliderTrackValueFillPressed" ResourceKey="DoraAccentPressedBrush" />
+                                <StaticResource x:Key="SliderThumbBackground" ResourceKey="DoraAccentBrush" />
+                                <StaticResource x:Key="SliderThumbBackgroundPointerOver" ResourceKey="DoraAccentHoverBrush" />
+                                <StaticResource x:Key="SliderThumbBackgroundPressed" ResourceKey="DoraAccentPressedBrush" />
+                                <StaticResource x:Key="SliderOuterThumbBackground" ResourceKey="DoraOverlayBrush" />
+                                <StaticResource x:Key="SliderThumbBorderBrush" ResourceKey="DoraOverlayBrush" />
+                                <StaticResource x:Key="SliderThumbBorderBrushPointerOver" ResourceKey="DoraOverlayBrush" />
+                                <StaticResource x:Key="SliderThumbBorderBrushPressed" ResourceKey="DoraOverlayBrush" />
+                            </Slider.Resources>
+                        </Slider>
+                        <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="Ctrl + mouse wheel" FontSize="12" Margin="10,8,0,0"
+                                   Foreground="{StaticResource DoraFaintBrush}" />
+                    </Grid>
+                </Flyout>
             </Button.Flyout>
         </Button>
         <Button x:Name="NewMenuHost" Visibility="Collapsed">

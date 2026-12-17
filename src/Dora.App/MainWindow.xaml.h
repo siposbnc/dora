@@ -41,11 +41,13 @@ namespace winrt::Dora::implementation
 
         std::int32_t first_visible = 0;       // scroll position to restore when the tab is shown again
         std::wstring select_after_load;       // child to select when coming back up (e.g. after Backspace)
-        std::wstring timing;
+        std::wstring timing;                  // footer text: the drive's free space
 
         Microsoft::UI::Xaml::Controls::TabViewItem item{ nullptr };
         Microsoft::UI::Xaml::Controls::TextBlock header_text{ nullptr };
         Microsoft::UI::Xaml::Controls::ProgressRing header_ring{ nullptr };
+        Microsoft::UI::Xaml::Controls::Image header_icon{ nullptr };     // the location's own icon
+        Microsoft::UI::Xaml::Controls::FontIcon header_glyph{ nullptr }; // or Dora's folder glyph
         Microsoft::UI::Dispatching::DispatcherQueueTimer busy_timer{ nullptr }; // shows the spinner if loading is slow
         Microsoft::UI::Dispatching::DispatcherQueueTimer timeout_timer{ nullptr }; // network locations: give up after a while
         bool busy = false;
@@ -123,7 +125,7 @@ namespace winrt::Dora::implementation
     X(Microsoft::UI::Xaml::Controls::TextBlock, ListMessage)                 \
     X(Microsoft::UI::Xaml::Controls::TextBlock, CountText)                   \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SelectionText)               \
-    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                  \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                      X(Microsoft::UI::Xaml::Controls::Button, ViewButton)                         X(Microsoft::UI::Xaml::Shapes::Path, ViewChipIcons)                          X(Microsoft::UI::Xaml::Shapes::Path, ViewChipColumns)                        X(Microsoft::UI::Xaml::Shapes::Path, ViewChipDetails)                        X(Microsoft::UI::Xaml::Controls::TextBlock, ViewChipText)                \
     X(Microsoft::UI::Xaml::Controls::Border, SplitZone)                      \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SplitZoneText)
 
@@ -183,6 +185,11 @@ namespace winrt::Dora::implementation
         void OnContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const&,
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnZoomInClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnZoomOutClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnViewFlyoutOpened(IInspectable const&, IInspectable const&);
+        void OnViewFlyoutClosed(IInspectable const&, IInspectable const&);
+        void OnViewSliderChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const&);
         void OnSortMenuClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSplitRightClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSplitDownClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -272,6 +279,8 @@ namespace winrt::Dora::implementation
         TabPtr TabById(std::uint64_t id) const;
         void UpdateTabHeader(TabState const& tab);
         void SetBusy(TabState& tab, bool busy);
+        void UpdateTabIcon(TabState const& tab);
+        std::unique_ptr<::dora::app::IconCache> m_tabIcons; // tab icons (places, known folders, drives)
         void HookCloseButtonHover(Microsoft::UI::Xaml::Controls::TabViewItem const& item);
         Microsoft::UI::Xaml::Controls::MenuFlyout MakeTabMenu(std::uint64_t id);
         void RestoreSession(std::wstring const& extra_path);
@@ -427,16 +436,31 @@ namespace winrt::Dora::implementation
         void ApplyTheme();
         void ApplyColumns();
         void ApplyView();
-        void SetViewMode(std::int32_t mode);
-        // Where items are, in the list's content coordinates (x from the list's left edge, y from
-        // the top of the scrolled content). Details: one column of fixed-height rows.
+        void SetViewMode(std::int32_t mode, bool focus_list = true);
+        // The view as one scale (design system: ViewControl): 0 Details, 1 Columns, then the icon
+        // zoom levels. Ctrl+wheel, the view panel's slider and Ctrl+= / Ctrl+- move along it.
+        std::int32_t ViewLevel() const;
+        void SetViewLevel(std::int32_t level);
+        void ZoomBy(std::int32_t steps);
+        void WheelZoom(std::int32_t delta); // mouse wheel delta (120 per notch) -> stops
+        void UpdateViewControls();
+        void OnListWheel(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
+        // Where items are, in the list's content coordinates (scroll offsets included). Details:
+        // one column of fixed-height rows. Icons: a grid filled row by row. Columns: a grid
+        // filled column by column (`rows` items per column), scrolling sideways.
         struct ItemLayout
         {
             double width, height, origin_x, origin_y;
             std::int32_t columns;
-            bool tiles;
+            bool tiles;                 // a grid (Icons or Columns), not Details rows
+            bool column_major = false;  // Columns
+            std::int32_t rows = 1;      // Columns: items per column
+            std::int32_t RowOf(std::int32_t index) const { return column_major ? index % rows : index / columns; }
+            std::int32_t ColumnOf(std::int32_t index) const { return column_major ? index / rows : index % columns; }
+            std::int32_t IndexAt(std::int32_t row, std::int32_t column) const { return column_major ? column * rows + row : row * columns + column; }
         };
         ItemLayout Layout();
+        Windows::Foundation::Point ScrollOffset(); // the list's horizontal and vertical scroll offsets
         void BuildColumnsMenu(Windows::Foundation::Collections::IVector<Microsoft::UI::Xaml::Controls::MenuFlyoutItemBase> const& items);
         void ApplyViewOptions(bool hidden, bool system, bool extensions);
         std::wstring StartLocation() const;
@@ -456,7 +480,10 @@ namespace winrt::Dora::implementation
         std::int32_t m_columns = column_type; // optional columns shown: 1 created, 2 type, 4 extension, 8 attributes
         std::uint32_t m_columnsVersion = 0;
         std::vector<std::pair<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem, std::int32_t>> m_columnToggles;
-        std::int32_t m_viewMode = 0;      // 0 details, 1 small, 2 medium, 3 large icons
+        std::int32_t m_viewMode = 0;      // 0 details, 1 columns, 2 icons
+        std::int32_t m_iconZoom = 100;    // icons: percent of a 96 px picture (one of zoom_levels)
+        bool m_updatingView = false;      // setting the slider from code: not a change by the person
+        Microsoft::UI::Xaml::Controls::Button m_viewChipOpen{ nullptr }; // the chip whose panel is open
         Microsoft::UI::Xaml::DataTemplate m_detailsTemplate{ nullptr };
         Microsoft::UI::Xaml::Style m_detailsStyle{ nullptr };
         std::int32_t m_theme = 0;         // 0 = same as Windows, 1 = light, 2 = dark

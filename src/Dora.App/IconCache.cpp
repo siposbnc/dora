@@ -8,7 +8,10 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <algorithm>
+#include <atomic>
+#include <coroutine>
 #include <cwctype>
+#include <thread>
 
 using namespace winrt;
 
@@ -78,9 +81,101 @@ namespace dora::app
             return out;
         }
 
-        // Runs on a background thread. Only per-file icons touch the disk.
+        // Background threads in the single-threaded COM apartment. Some icon handlers only work
+        // there: in the MTA, SHGetFileInfo hands back the blank-document icon for a .url (its
+        // handler, the Internet Shortcut object, is apartment-threaded). Two threads, so one slow
+        // per-file icon does not hold up the rest.
+        class StaThreads
+        {
+        public:
+            static StaThreads& Instance()
+            {
+                static auto* threads = new StaThreads(); // never destroyed: threads die with the process
+                return *threads;
+            }
+
+            void Post(std::coroutine_handle<> resume)
+            {
+                auto& worker = m_workers[m_next++ % std::size(m_workers)];
+                {
+                    std::lock_guard lock{ worker.mutex };
+                    worker.queue.push_back(resume);
+                }
+                ::SetEvent(worker.wake);
+            }
+
+        private:
+            struct Worker
+            {
+                std::mutex mutex;
+                std::vector<std::coroutine_handle<>> queue;
+                HANDLE wake = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            };
+
+            StaThreads()
+            {
+                for (auto& worker : m_workers)
+                {
+                    std::thread([&worker] {
+                        ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                        ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                        for (;;)
+                        {
+                            DWORD index = 0;
+                            // Pumps COM calls and window messages while idle, as an STA should.
+                            ::CoWaitForMultipleHandles(COWAIT_DISPATCH_CALLS | COWAIT_DISPATCH_WINDOW_MESSAGES, INFINITE, 1,
+                                                       &worker.wake, &index);
+                            std::vector<std::coroutine_handle<>> work;
+                            {
+                                std::lock_guard lock{ worker.mutex };
+                                work.swap(worker.queue);
+                            }
+                            for (auto handle : work) handle.resume();
+                        }
+                    }).detach();
+                }
+            }
+
+            Worker m_workers[2];
+            std::atomic<std::uint32_t> m_next{ 0 };
+        };
+
+        struct resume_on_sta
+        {
+            bool await_ready() const noexcept { return false; }
+            void await_suspend(std::coroutine_handle<> handle) { StaThreads::Instance().Post(handle); }
+            void await_resume() const noexcept {}
+        };
+
+        // A location's own icon (Desktop, Downloads, a drive, This PC, a folder with a custom
+        // icon). Nothing for a folder that just has the plain folder icon: Dora draws its own.
+        Pixels load_location_icon(std::wstring const& path, bool large)
+        {
+            // Network paths: no shell lookups that could wait on a server.
+            if (path.starts_with(L"\\\\")) return {};
+            PIDLIST_ABSOLUTE pidl = nullptr;
+            if (FAILED(::SHParseDisplayName(path.c_str(), nullptr, &pidl, 0, nullptr)) || !pidl) return {};
+            SHFILEINFOW info{};
+            const bool found = ::SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pidl), 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_SYSICONINDEX) != 0;
+            ::CoTaskMemFree(pidl);
+            if (!found) return {};
+            SHFILEINFOW plain{};
+            if (::SHGetFileInfoW(L"folder", FILE_ATTRIBUTE_DIRECTORY, &plain, sizeof(plain), SHGFI_USEFILEATTRIBUTES | SHGFI_SYSICONINDEX) &&
+                plain.iIcon == info.iIcon)
+                return {};
+            com_ptr<IImageList> list;
+            if (FAILED(::SHGetImageList(large ? SHIL_LARGE : SHIL_SMALL, IID_PPV_ARGS(list.put())))) return {};
+            HICON icon = nullptr;
+            if (FAILED(list->GetIcon(info.iIcon, ILD_TRANSPARENT, &icon)) || !icon) return {};
+            auto pixels = icon_to_pixels(icon);
+            ::DestroyIcon(icon);
+            return pixels;
+        }
+
+        // Runs on an STA background thread. Only per-file icons touch the disk.
         Pixels load_icon(std::wstring const& key, std::wstring const& full_path, bool large)
         {
+            if (key.starts_with(L"@")) return load_location_icon(full_path, large);
             const bool per_file = !key.starts_with(L".") && !key.empty();
             SHFILEINFOW info{};
             UINT flags = SHGFI_SYSICONINDEX;
@@ -115,6 +210,16 @@ namespace dora::app
         return key;
     }
 
+    IconCache::ImageSource IconCache::GetLocation(std::wstring const& path, Ready ready)
+    {
+        return Get(L"@" + path, path, std::move(ready));
+    }
+
+    bool IconCache::Has(std::wstring const& key) const
+    {
+        return m_icons.contains(key);
+    }
+
     IconCache::ImageSource IconCache::Get(std::wstring const& key, std::wstring const& full_path, Ready ready)
     {
         if (auto it = m_icons.find(key); it != m_icons.end()) return it->second;
@@ -130,11 +235,8 @@ namespace dora::app
         auto dispatcher = m_dispatcher;
         const bool large = m_large;
 
-        co_await resume_background();
-        // Shell icon lookups are COM calls; make sure this pool thread is in the MTA.
-        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        co_await resume_on_sta{};
         Pixels pixels = load_icon(key, full_path, large);
-        if (SUCCEEDED(com)) ::CoUninitialize();
 
         co_await wil::resume_foreground(dispatcher);
         if (!*alive) co_return;

@@ -97,6 +97,20 @@ namespace dora::app
         std::unordered_map<std::wstring, winrt::Microsoft::UI::Xaml::Media::ImageSource> m_thumbs; // recent thumbnails
         winrt::Microsoft::UI::Dispatching::DispatcherQueue m_dispatcher{ nullptr };
         void RequestThumbnail(::dora::core::FileEntry const& entry, winrt::com_ptr<winrt::Dora::implementation::FileItem> const& item);
+        // Folders that hold something get the solid folder glyph. Checked off the UI thread for the
+        // rows being shown, a batch at a time; answers are kept (keyed by the folder's
+        // last-write time, which changes when its contents do).
+        struct FillJob
+        {
+            std::wstring path;
+            std::wstring key;
+            winrt::weak_ref<winrt::Dora::implementation::FileItem> item;
+        };
+        void RequestFolderFill(::dora::core::FileEntry const& entry, winrt::com_ptr<winrt::Dora::implementation::FileItem> const& item);
+        winrt::fire_and_forget RunFillQueue();
+        std::vector<FillJob> m_fillQueue;
+        bool m_fillRunning = false;
+        std::unordered_map<std::wstring, bool> m_hasContent;
         std::shared_ptr<const places::Items> m_placeItems;
         bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot

@@ -30,6 +30,11 @@ namespace dora::app
         // loaded. Several requests for the same key share one load.
         ImageSource Get(std::wstring const& key, std::wstring const& full_path, Ready ready);
 
+        // A folder or place's own icon (tabs). Null, now or in `ready`, also means "no icon of its
+        // own" (a plain folder): use Dora's folder glyph. `ready` is only called with an icon.
+        ImageSource GetLocation(std::wstring const& path, Ready ready);
+        bool Has(std::wstring const& key) const; // loaded (icon or none)
+
     private:
         winrt::fire_and_forget Load(std::wstring key, std::wstring full_path);
 

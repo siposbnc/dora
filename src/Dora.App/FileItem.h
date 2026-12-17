@@ -36,6 +36,10 @@ namespace winrt::Dora::implementation
         double CursorOpacity() const { return m_cursor ? 1.0 : 0.0; }
         void SetCursor(bool cursor);
 
+        // UI thread. Folders: the solid folder glyph once the folder is known to hold something
+        // (empty ones keep the outline).
+        void SetFolderFilled();
+
         // UI thread. Swaps the placeholder glyph for the real icon.
         void SetIcon(Microsoft::UI::Xaml::Media::ImageSource const& icon);
 

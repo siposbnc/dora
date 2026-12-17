@@ -1,5 +1,25 @@
 ## To be reviewed
 
+### Views, tabs and folder icons (2026-12-17, second round)
+- The selection checkbox flashes for a moment whenever items are re-rendered (zooming).
+  - Done: the check is collapsed on rows that are not in a multi-selection, so new rows have nothing to fade out. Checked with frames 30-180 ms after a zoom step: no checks. It still fades in when picked; it now disappears at once when dropped.
+- Tabs should show the opened folder's or location's icon.
+  - Done: Desktop, Downloads, drives, This PC, Recycle Bin... show their Windows icon; a plain folder shows Dora's folder glyph (solid when it holds something). The spinner takes the icon's place while a slow folder loads.
+- The active tab doesn't fully merge with the main panel (small gap).
+  - Done: the card's background now runs under its 1 px border (that line was the gap), and the active tab has the card's colour.
+- Ctrl+wheel doesn't work while the view panel is open.
+  - Done: input passes through the panel's dismiss layer to the list; over the panel itself the wheel (with or without Ctrl) moves the slider.
+- Folder icons: the current one for empty folders, the same icon solid for folders with something in them.
+  - Done: checked in the background for the rows on screen (one directory read each, stops at the first entry); remembered until the folder changes. Cloud-only and offline folders are not read (outline).
+
+### Views and icons (2026-12-17)
+- .url doesn't have thumbnails.
+  - Done: per-file icons are loaded on STA threads now (the .url handler gave the blank icon on MTA threads). Review: .url files on the Desktop.
+- View mode: an icon on the bottom right that shows the zoom in percent; modes Details, Columns (no details, items in columns), Icons; Ctrl+mouse wheel controls view mode and zoom.
+  - Done: the view chip and panel (design system: ViewControl), Ctrl+wheel and Ctrl+= / Ctrl+- along Details, Columns, Icons 50-300%. Review: everything in review-notes.md (top).
+- Load time diagnostic in the bottom right not needed.
+  - Done: removed (the log keeps the times); the footer shows free space.
+
 ### Navigation
 - Autocomplete suggestions during URL typing, matching anywhere ("d files" -> both Program Files folders; "d files cabal" -> CABAL Online (EU)).
   - Done: the address box (Ctrl+L / click the path) suggests folders as you type. Each word is one folder level deeper and matches anywhere in a name (start of name ranks first, then start of a word, then anywhere). A one-letter first word is a drive; without one, the search starts in the current folder and the local drives. Several words can narrow one name ("d program files"). Typed paths ("D:\Pro") complete the last part, also matching anywhere. Verified with your exact examples.

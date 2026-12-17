@@ -100,6 +100,14 @@ namespace winrt::Dora::implementation
         m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ShowTileGlyph" });
     }
 
+    void FileItem::SetFolderFilled()
+    {
+        constexpr wchar_t filled[] = L"\uE8D5"; // FolderFill: the same shape as the outline E8B7
+        if (m_glyph == filled) return;
+        m_glyph = filled;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Glyph" });
+    }
+
     void FileItem::SetChecked(bool checked)
     {
         if (m_checked == checked) return;

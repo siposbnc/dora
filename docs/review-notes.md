@@ -1,3 +1,28 @@
+# Notes for review: views and zoom, .url icons (2026-12-17)
+
+Design: Dora Design System > ViewControl (https://claude.ai/artifact/1X1T77XtnqwUgRbLCctrDi).
+
+- **View chip**, bottom right of each split: the view's icon and its zoom ("125%"; Columns and
+  Details show their name). Click it for the view panel: Icons / Columns / Details and a slider.
+- **Ctrl + mouse wheel** over the list moves one step: Details, Columns, then icons at 50, 75, 100,
+  125, 150, 200, 250 and 300%. Wheel up = bigger. Ctrl+= / Ctrl+- do the same; Ctrl+Shift+6 / 5 / 3
+  pick Details / Columns / Icons (Icons comes back at its last zoom). All in Settings > Shortcuts.
+- **Columns** is names only (icon + name), top to bottom, then the next column; it scrolls sideways.
+  Drag selection, drop targets, rename (F2), type-ahead and arrows work there too.
+- The old Small / Medium / Large icons become Icons at 75 / 100 / 150%.
+- The footer no longer shows load times; it shows the drive's free space next to the chip.
+  The column chooser in the ... menu is now called "Show columns" (Columns is a view now).
+- **.url icons**: Dora asked Windows for per-file icons on a thread type where the Internet Shortcut
+  handler does not work, so every .url got the blank-document icon. Icons are now loaded on
+  single-threaded (STA) workers. Checked outside the app: the same lookup gives icon 0 (blank) on an
+  MTA thread and the real icon (50) on an STA one.
+- **Checked on screen** (2026-12-17): .url icons in Details and Icons; Ctrl+wheel through Details,
+  Columns, Icons 50% and 150% (the list does not scroll while Ctrl is held); the panel and the
+  chip's accent look while it is open; picking Columns in the panel (it stays open); Columns
+  wrapping (56 files in 3 columns); drag selection in Icons and Columns; F2 rename placement in Columns.
+- **Please check:** the ... > View submenu (my window capture cannot see menus), light theme, and
+  dropping files onto items in Columns. The rename box in Columns was widened afterwards (360 px).
+
 # Notes for review: splits, shortcuts, window position, certificate (2026-12-16, evening)
 
 **Install (your step).** `dist\Dora.cer` is now `CN=Sipos Bence`. In an admin PowerShell:
@@ -119,10 +144,10 @@ Speed is unchanged: 100k-file folder on screen in ~135 ms, first rows ~26 ms.
   in the sidebar deletes them.
 
 ### Views (... menu)
-- View: Details / Small / Medium / Large icons (Ctrl+Shift+6 / 4 / 3 / 2). Icon views show real
+- View: Details / Columns / Icons (Ctrl+Shift+6 / 5 / 3), zoom with Ctrl+wheel (see the top). Icons show real
   thumbnails. They are made by `Dora.ShellHost.exe`, a separate process, so a broken thumbnail
   plug-in cannot crash Dora. I checked this by killing the host mid-way: Dora restarted it.
-- Columns: right-click the column labels (or ... > Columns) for Date created, Type, Extension,
+- Columns: right-click the column labels (or ... > Show columns) for Date created, Type, Extension,
   Attributes. Type is on by default. Every column sorts. Icon views sort from ... > Sort by.
 - **Please check:** clicking the column toggles with the mouse. My test harness could only switch
   them with the keyboard (it had trouble clicking items in that menu); I am not sure whether that

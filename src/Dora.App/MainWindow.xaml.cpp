@@ -39,6 +39,21 @@ namespace winrt::Dora::implementation
         {
             return Microsoft::UI::Xaml::Application::Current().Resources().Lookup(winrt::box_value(key)).as<Microsoft::UI::Xaml::Media::Brush>();
         }
+
+        // Views (m_viewMode) and the icon zoom levels (see "views" below).
+        constexpr std::int32_t view_details = 0, view_columns = 1, view_icons = 2;
+        constexpr std::int32_t zoom_levels[]{ 50, 75, 100, 125, 150, 200, 250, 300 }; // icons, % of a 96 px picture
+        constexpr std::int32_t level_count = 2 + static_cast<std::int32_t>(std::size(zoom_levels));
+
+        std::int32_t nearest_zoom_index(std::int32_t zoom)
+        {
+            std::int32_t best = 0;
+            for (std::int32_t i = 0; i < static_cast<std::int32_t>(std::size(zoom_levels)); ++i)
+            {
+                if (std::abs(zoom_levels[i] - zoom) < std::abs(zoom_levels[best] - zoom)) best = i;
+            }
+            return best;
+        }
     }
 
     namespace
@@ -288,14 +303,15 @@ namespace winrt::Dora::implementation
         ConfigureWindow();
         // 32 px source icons on scaled displays (downscaled crisply), 16 px at 100%.
         m_hiDpiIcons = m_hwnd && ::GetDpiForWindow(m_hwnd) > 96;
+        m_tabIcons = std::make_unique<app::IconCache>(m_hiDpiIcons);
         m_detailsTemplate = Root().Resources().Lookup(box_value(L"DetailsTemplate")).as<DataTemplate>();
         m_detailsStyle = Root().Resources().Lookup(box_value(L"DetailsItemStyle")).as<Style>();
         LoadSettings();
         BuildCommands();
         {
-            // Choose columns: ... > Columns (each split's column labels get their own menu).
+            // Choose the Details columns: ... > Show columns (each split's column labels get their own menu).
             MenuFlyoutSubItem columns;
-            columns.Text(L"Columns");
+            columns.Text(L"Show columns");
             BuildColumnsMenu(columns.Items());
             ViewMenu().Items().InsertAt(3, columns);
         }
@@ -309,6 +325,16 @@ namespace winrt::Dora::implementation
         ApplyColumns();
         ApplyView();
         ApplyKeyTexts();
+        // The view panel: Ctrl+wheel keeps working over the list while it is open (input passes
+        // through its light-dismiss layer), and over the panel itself the wheel moves the slider.
+        ViewFlyout().OverlayInputPassThroughElement(Root());
+        ViewPanel().AddHandler(UIElement::PointerWheelChangedEvent(),
+                               box_value(PointerEventHandler{ [this](IInspectable const& sender, PointerRoutedEventArgs const& args) {
+                                   const auto delta = args.GetCurrentPoint(sender.as<UIElement>()).Properties().MouseWheelDelta();
+                                   args.Handled(true);
+                                   WheelZoom(delta);
+                               } }),
+                               true);
         SplitHost().SizeChanged([this](auto&&, auto&&) { UpdateCaptionRegions(); });
         // SetTitleBar re-applies its own region when the mark's area changes: add the tab strips again.
         LogoArea().SizeChanged([this](auto&&, auto&&) {
@@ -720,11 +746,24 @@ namespace winrt::Dora::implementation
                             }
                         })),
                         true);
-        // Header: a small spinner (only while a slow load is running) and the folder name, which is
-        // shown right away, before anything has loaded.
+        // Header: the location's icon (a spinner in its place while a slow load runs) and the
+        // folder name, which is shown right away, before anything has loaded.
         StackPanel header;
         header.Orientation(Orientation::Horizontal);
         header.Spacing(8);
+        Grid icon_slot;
+        icon_slot.Width(16);
+        icon_slot.Height(16);
+        icon_slot.VerticalAlignment(VerticalAlignment::Center);
+        FontIcon glyph;
+        glyph.FontSize(15);
+        glyph.Glyph(L"\uE8B7");
+        glyph.Foreground(app_resource<Media::Brush>(L"DoraFolderBrush"));
+        Image icon;
+        icon.Width(16);
+        icon.Height(16);
+        icon_slot.Children().Append(glyph);
+        icon_slot.Children().Append(icon);
         ProgressRing ring;
         ring.Width(12);
         ring.Height(12);
@@ -738,11 +777,14 @@ namespace winrt::Dora::implementation
         text.VerticalAlignment(VerticalAlignment::Center);
         text.MaxWidth(180); // long folder names end in "…" (full path in the tooltip)
         text.TextTrimming(TextTrimming::CharacterEllipsis);
-        header.Children().Append(ring);
+        icon_slot.Children().Append(ring);
+        header.Children().Append(icon_slot);
         header.Children().Append(text);
         item.Header(header);
         tab->header_text = text;
         tab->header_ring = ring;
+        tab->header_icon = icon;
+        tab->header_glyph = glyph;
         HookCloseButtonHover(item);
 
         tab->item = item;
@@ -906,6 +948,30 @@ namespace winrt::Dora::implementation
     {
         tab.header_text.Text(app::places::is_virtual(tab.path) ? app::places::title_of(tab.path) : leaf_name(tab.path));
         ToolTipService::SetToolTip(tab.item, box_value(tab.path));
+        UpdateTabIcon(tab);
+    }
+
+    void MainWindow::UpdateTabIcon(TabState const& tab)
+    {
+        // The place's own icon (Desktop, Downloads, a drive, This PC...); a plain folder gets
+        // Dora's folder glyph, solid when it holds something (like the folders in the list).
+        if (!tab.header_icon || !m_tabIcons) return;
+        const bool busy = tab.busy;
+        const bool filled = tab.entries && !tab.entries->empty();
+        tab.header_glyph.Glyph(filled ? L"\uE8D5" : L"\uE8B7");
+        auto show = [](TabState const& t, Media::ImageSource const& source, bool spinning) {
+            t.header_icon.Source(source);
+            t.header_icon.Visibility(source && !spinning ? Visibility::Visible : Visibility::Collapsed);
+            t.header_glyph.Visibility(!source && !spinning ? Visibility::Visible : Visibility::Collapsed);
+        };
+        const auto id = tab.id;
+        const auto path = tab.path;
+        auto source = m_tabIcons->GetLocation(path, [weak = get_weak(), id, path, show](Media::ImageSource const& loaded) {
+            auto self = weak.get();
+            if (!self) return;
+            if (auto t = self->TabById(id); t && t->path == path) show(*t, loaded, t->busy);
+        });
+        show(tab, source, busy);
     }
 
     void MainWindow::SetBusy(TabState& tab, bool busy)
@@ -913,6 +979,7 @@ namespace winrt::Dora::implementation
         tab.busy = busy;
         tab.header_ring.IsActive(busy);
         tab.header_ring.Visibility(busy ? Visibility::Visible : Visibility::Collapsed);
+        UpdateTabIcon(tab); // the spinner takes the icon's place
         if (auto* pane = PaneShowing(tab))
         {
             const bool nothing_yet = !tab.entries || tab.entries->empty();
@@ -1126,7 +1193,7 @@ namespace winrt::Dora::implementation
         tab->loaded = false;
         tab->error = 0;
         tab->first_shown = false;
-        tab->timing = L"Loading…";
+        tab->timing.clear(); // the footer shows free space once the listing is in
         if (auto* pane = PaneShowing(*tab)) pane->TimingText.Text(tab->timing);
 
         // Spinner only when loading is noticeably slow; fast folders would just flicker.
@@ -1313,14 +1380,8 @@ namespace winrt::Dora::implementation
             co_return;
         }
 
-        if (tab->error != 0) tab->timing.clear();
-        else
-        {
-            wchar_t timing[160];
-            std::swprintf(timing, std::size(timing), L"listed in %.0f ms · sorted %.0f ms · on screen %.0f ms",
-                          ms(enumerated - start), ms(sorted - enumerated), ms(shown - start));
-            tab->timing = free_text.empty() ? std::wstring{ timing } : free_text + L"  ·  " + timing;
-        }
+        // The footer shows the drive's free space (load times only go to the log, see Log).
+        tab->timing = tab->error != 0 ? std::wstring{} : free_text;
         if (tab == self->m_active)
         {
             self->TimingText().Text(tab->timing);
@@ -1363,6 +1424,12 @@ namespace winrt::Dora::implementation
 
     void MainWindow::PublishSnapshot(TabPtr const& tab, app::EntrySnapshot snapshot, bool complete, bool preserve_view)
     {
+        if (complete && tab->header_glyph)
+        {
+            // Empty or not decides the tab's folder glyph (outline / solid).
+            const bool filled = snapshot && !snapshot->empty();
+            tab->header_glyph.Glyph(filled ? L"\uE8D5" : L"\uE8B7");
+        }
         // A tab on screen in a split that is not active: update that split as if it were.
         if (tab != m_active)
         {
@@ -1513,10 +1580,7 @@ namespace winrt::Dora::implementation
         auto self = weak.get();
         if (!self || tab->generation != generation) co_return;
         self->PublishSnapshot(tab, sorted, tab->loaded);
-        wchar_t timing[96];
-        std::swprintf(timing, std::size(timing), L"sorted in %.0f ms · on screen %.0f ms", ms(done - start),
-                      ms(clock::now() - start));
-        tab->timing = tab->free_text.empty() ? std::wstring{ timing } : tab->free_text + L"  ·  " + timing;
+        tab->timing = tab->free_text;
         if (auto* pane = self->PaneShowing(*tab)) pane->TimingText.Text(tab->timing);
         self->Log(L"sort\titems=%zu\tsort_ms=%.1f\ttotal_ms=%.1f\n", sorted->size(), ms(done - start),
                   ms(clock::now() - start));
@@ -1920,7 +1984,7 @@ namespace winrt::Dora::implementation
         {
             // Plain arrows only: Alt/Ctrl/Shift+arrow keep their own meanings. In icon views the
             // arrows move between tiles (Backspace / Alt+Up go up).
-            if (m_viewMode != 0) break;
+            if (m_viewMode != view_details) break;
             if (::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0) break;
             if (args.Key() == Windows::System::VirtualKey::Left)
             {
@@ -2726,12 +2790,11 @@ namespace winrt::Dora::implementation
         {
             if (node.try_as<Button>() || node.try_as<Primitives::ScrollBar>()) return;
         }
-        auto scroller = ListScroller();
-        const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+        const auto offset = ScrollOffset();
         m_marqueeArmed = true;
         m_marqueeActive = false;
         m_marqueeLast = point.Position();
-        m_marqueeStart = { point.Position().X, static_cast<float>(point.Position().Y + offset) };
+        m_marqueeStart = { point.Position().X + offset.X, point.Position().Y + offset.Y };
         m_marqueeAdditive = (args.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) == Windows::System::VirtualKeyModifiers::Control;
         m_marqueeRange = { -1, -1 };
         m_pressPoint = point;
@@ -2793,10 +2856,9 @@ namespace winrt::Dora::implementation
         m_marqueeLast = point.Position();
         if (!m_marqueeActive)
         {
-            auto scroller = ListScroller();
-            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
-            const double dx = m_marqueeLast.X - m_marqueeStart.X;
-            const double dy = m_marqueeLast.Y + offset - m_marqueeStart.Y;
+            const auto offset = ScrollOffset();
+            const double dx = m_marqueeLast.X + offset.X - m_marqueeStart.X;
+            const double dy = m_marqueeLast.Y + offset.Y - m_marqueeStart.Y;
             if (dx * dx + dy * dy < drag_threshold * drag_threshold) return;
 
             if (m_holdTimer) m_holdTimer.Stop();
@@ -2816,16 +2878,19 @@ namespace winrt::Dora::implementation
                 m_autoScroll.Tick([weak = get_weak()](auto&&, auto&&) {
                     auto self = weak.get();
                     if (!self || !self->m_marqueeActive) return;
-                    // Near the top/bottom edge: scroll, faster the further out the pointer is.
-                    const double height = self->List().ActualHeight();
-                    const double y = self->m_marqueeLast.Y;
+                    // Near the top/bottom edge (Columns: left/right): scroll, faster the further out
+                    // the pointer is.
+                    const bool sideways = self->m_viewMode == view_columns;
+                    const double extent = sideways ? self->List().ActualWidth() : self->List().ActualHeight();
+                    const double at = sideways ? self->m_marqueeLast.X : self->m_marqueeLast.Y;
                     double step = 0;
-                    if (y < 24) step = -std::min(60.0, 24 - y + 6);
-                    else if (y > height - 24) step = std::min(60.0, y - (height - 24) + 6);
+                    if (at < 24) step = -std::min(60.0, 24 - at + 6);
+                    else if (at > extent - 24) step = std::min(60.0, at - (extent - 24) + 6);
                     if (step == 0) return;
                     if (auto scroller = self->ListScroller())
                     {
-                        scroller.ChangeView(nullptr, scroller.VerticalOffset() + step, nullptr, true);
+                        if (sideways) scroller.ChangeView(scroller.HorizontalOffset() + step, nullptr, nullptr, true);
+                        else scroller.ChangeView(nullptr, scroller.VerticalOffset() + step, nullptr, true);
                         self->UpdateMarquee();
                     }
                 });
@@ -2881,19 +2946,21 @@ namespace winrt::Dora::implementation
 
     void MainWindow::UpdateMarquee()
     {
-        auto scroller = ListScroller();
-        const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+        const auto scroll = ScrollOffset();
+        const double offset = scroll.Y;
         const double top_content = std::min<double>(m_marqueeStart.Y, m_marqueeLast.Y + offset);
         const double bottom_content = std::max<double>(m_marqueeStart.Y, m_marqueeLast.Y + offset);
-        const double left = std::min<double>(m_marqueeStart.X, m_marqueeLast.X);
-        const double right = std::max<double>(m_marqueeStart.X, m_marqueeLast.X);
+        const double left = std::min<double>(m_marqueeStart.X, m_marqueeLast.X + scroll.X);
+        const double right = std::max<double>(m_marqueeStart.X, m_marqueeLast.X + scroll.X);
 
         // Draw it (viewport coordinates; clipped to the list area by the overlay canvas).
         const double top_view = std::max(0.0, top_content - offset);
         const double bottom_view = std::min(List().ActualHeight(), bottom_content - offset);
-        Canvas::SetLeft(Marquee(), left);
+        const double left_view = std::max(0.0, left - scroll.X);
+        const double right_view = std::min(List().ActualWidth(), right - scroll.X);
+        Canvas::SetLeft(Marquee(), left_view);
         Canvas::SetTop(Marquee(), top_view);
-        Marquee().Width(std::max(1.0, right - left));
+        Marquee().Width(std::max(1.0, right_view - left_view));
         Marquee().Height(std::max(1.0, bottom_view - top_view));
 
         // Rows it touches.
@@ -2901,22 +2968,34 @@ namespace winrt::Dora::implementation
         if (count == 0) return;
         if (const auto layout = Layout(); layout.tiles)
         {
-            // Icon views: the block of tiles under the rectangle (rows r0..r1, columns c0..c1).
-            const auto r0 = static_cast<std::int32_t>(std::max(0.0, top_content - layout.origin_y) / layout.height);
-            const auto r1 = static_cast<std::int32_t>(std::max(0.0, bottom_content - layout.origin_y) / layout.height);
-            const auto c0 = std::clamp(static_cast<std::int32_t>(std::max(0.0, left - layout.origin_x) / layout.width), 0, layout.columns - 1);
-            const auto c1 = std::clamp(static_cast<std::int32_t>(std::max(0.0, right - layout.origin_x) / layout.width), 0, layout.columns - 1);
+            // Icons / Columns: the block of items under the rectangle (rows r0..r1, columns c0..c1).
+            auto r0 = static_cast<std::int32_t>(std::max(0.0, top_content - layout.origin_y) / layout.height);
+            auto r1 = static_cast<std::int32_t>(std::max(0.0, bottom_content - layout.origin_y) / layout.height);
+            auto c0 = static_cast<std::int32_t>(std::max(0.0, left - layout.origin_x) / layout.width);
+            auto c1 = static_cast<std::int32_t>(std::max(0.0, right - layout.origin_x) / layout.width);
+            if (layout.column_major)
+            {
+                r0 = std::clamp(r0, 0, layout.rows - 1);
+                r1 = std::clamp(r1, 0, layout.rows - 1);
+            }
+            else
+            {
+                c0 = std::clamp(c0, 0, layout.columns - 1);
+                c1 = std::clamp(c1, 0, layout.columns - 1);
+            }
             const std::pair<std::int32_t, std::int32_t> key{ r0 * 4096 + c0, r1 * 4096 + c1 };
             if (key == m_marqueeRange) return;
             m_marqueeRange = key;
             List().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, static_cast<std::uint32_t>(count) });
             for (auto const& [a, b] : m_marqueeBase)
                 List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ a, static_cast<std::uint32_t>(b - a + 1) });
-            for (auto r = r0; r <= r1; ++r)
+            // One run of consecutive indexes per row (Icons) or per column (Columns).
+            const auto [outer0, outer1, inner0, inner1] = layout.column_major ? std::array{ c0, c1, r0, r1 } : std::array{ r0, r1, c0, c1 };
+            for (auto o = outer0; o <= outer1; ++o)
             {
-                const auto first_index = r * layout.columns + c0;
+                const auto first_index = layout.column_major ? layout.IndexAt(inner0, o) : layout.IndexAt(o, inner0);
                 if (first_index >= count) break;
-                const auto last_index = std::min(r * layout.columns + c1, count - 1);
+                const auto last_index = std::min(layout.column_major ? layout.IndexAt(inner1, o) : layout.IndexAt(o, inner1), count - 1);
                 List().SelectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ first_index, static_cast<std::uint32_t>(last_index - first_index + 1) });
             }
             return;
@@ -2946,15 +3025,15 @@ namespace winrt::Dora::implementation
 
     std::int32_t MainWindow::RowAt(Windows::Foundation::Point list_point)
     {
-        auto scroller = ListScroller();
+        const auto offset = ScrollOffset();
         const auto layout = Layout();
-        const double y = list_point.Y + (scroller ? scroller.VerticalOffset() : 0.0) - layout.origin_y;
-        const double x = list_point.X - layout.origin_x;
+        const double y = list_point.Y + offset.Y - layout.origin_y;
+        const double x = list_point.X + offset.X - layout.origin_x;
         if (y < 0 || (layout.tiles && x < 0)) return -1;
         const auto row = static_cast<std::int32_t>(y / layout.height);
         const auto column = layout.tiles ? static_cast<std::int32_t>(x / layout.width) : 0;
-        if (column >= layout.columns) return -1;
-        const auto index = row * layout.columns + column;
+        if (layout.column_major ? row >= layout.rows : column >= layout.columns) return -1;
+        const auto index = layout.IndexAt(row, column);
         return index < static_cast<std::int32_t>(m_source->Size()) ? index : -1;
     }
 
@@ -3474,10 +3553,12 @@ namespace winrt::Dora::implementation
         {
             if (const auto layout = Layout(); layout.tiles)
             {
-                Canvas::SetLeft(highlight, layout.origin_x + (row % layout.columns) * layout.width + 3);
-                Canvas::SetTop(highlight, layout.origin_y + (row / layout.columns) * layout.height - offset + 3);
-                highlight.Width(layout.width - 6);
-                highlight.Height(layout.height - 6);
+                const auto scroll = ScrollOffset();
+                const double inset = layout.column_major ? 0 : 3; // tiles have a margin; column rows do not
+                Canvas::SetLeft(highlight, layout.origin_x + layout.ColumnOf(row) * layout.width - scroll.X + inset);
+                Canvas::SetTop(highlight, layout.origin_y + layout.RowOf(row) * layout.height - offset + inset);
+                highlight.Width(layout.width - 2 * inset);
+                highlight.Height(layout.height - 2 * inset);
             }
             else
             {
@@ -3754,7 +3835,17 @@ namespace winrt::Dora::implementation
             };
             m_theme = std::clamp(read_int(L"theme", 0), 0, 2);
             m_columns = read_int(L"columns", column_type);
-            m_viewMode = std::clamp(read_int(L"view", 0), 0, 3);
+            // "view" was 0 details, 1-3 small/medium/large icons; "viewMode" replaced it.
+            if (values.HasKey(L"viewMode"))
+            {
+                m_viewMode = std::clamp(read_int(L"viewMode", 0), 0, 2);
+                m_iconZoom = zoom_levels[nearest_zoom_index(read_int(L"iconZoom", 100))];
+            }
+            else if (const auto old = read_int(L"view", 0); old > 0)
+            {
+                m_viewMode = view_icons;
+                m_iconZoom = old == 1 ? 75 : old == 2 ? 100 : 150;
+            }
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
@@ -3778,7 +3869,8 @@ namespace winrt::Dora::implementation
             values.Insert(L"mica", box_value(m_mica));
             values.Insert(L"theme", box_value(m_theme));
             values.Insert(L"columns", box_value(m_columns));
-            values.Insert(L"view", box_value(m_viewMode));
+            values.Insert(L"viewMode", box_value(m_viewMode));
+            values.Insert(L"iconZoom", box_value(m_iconZoom));
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
@@ -3815,12 +3907,23 @@ namespace winrt::Dora::implementation
             auto box = self->RenameBox();
             if (const auto layout = self->Layout(); layout.tiles)
             {
-                // Over the tile's name.
-                const double tile_left = layout.origin_x + (index % layout.columns) * layout.width;
-                const double tile_top = layout.origin_y + (index / layout.columns) * layout.height - offset;
-                Canvas::SetLeft(box, tile_left - 10);
-                Canvas::SetTop(box, tile_top + layout.height - 40);
-                box.Width(layout.width + 20);
+                const double scroll_x = self->ScrollOffset().X;
+                const double item_left = layout.origin_x + layout.ColumnOf(index) * layout.width - scroll_x;
+                const double item_top = layout.origin_y + layout.RowOf(index) * layout.height - offset;
+                if (layout.column_major)
+                {
+                    // Over the name, after the check and icon.
+                    Canvas::SetLeft(box, item_left + 50);
+                    Canvas::SetTop(box, item_top + 1);
+                    box.Width(std::max(360.0, layout.width - 50)); // long names: wider than the column, over the next one
+                }
+                else
+                {
+                    // Over the tile's name.
+                    Canvas::SetLeft(box, item_left - 10);
+                    Canvas::SetTop(box, item_top + layout.height - 40);
+                    box.Width(layout.width + 20);
+                }
             }
             else
             {
@@ -4559,38 +4662,76 @@ namespace winrt::Dora::implementation
         }
     }
 
-    // ---- views: details and icons ----------------------------------------------------------------
+    // ---- views: details, columns and icons ------------------------------------------------------
+    //
+    // One scale (design system: ViewControl): Details, Columns, then the icon zoom levels. The
+    // footer chip shows where the view is on it; Ctrl+wheel, the view panel and Ctrl+= / Ctrl+-
+    // move along it. The view is the same in every split.
 
     namespace
     {
+        constexpr double columns_item_width = 280, columns_item_height = 32;
+
         struct TileSize
         {
-            double width, height;   // the tile (ItemsWrapGrid item size, see the XAML)
+            double width, height;   // the tile (ItemsWrapGrid item size)
             std::uint32_t picture;  // thumbnail edge asked for, in view pixels
         };
-        constexpr TileSize tile_sizes[]{
-            { 0, 0, 0 },        // details
-            { 100, 112, 64 },   // small icons
-            { 132, 150, 96 },   // medium icons
-            { 188, 212, 160 },  // large icons
-        };
+        TileSize tile_size(std::int32_t zoom)
+        {
+            const auto picture = static_cast<std::uint32_t>(96.0 * zoom / 100.0 + 0.5);
+            // Room around the picture for the padding and two lines of name (see TileTemplate).
+            return { std::max(96.0, picture + 36.0), picture + 54.0, picture };
+        }
+
+        ItemsPanelTemplate wrap_panel(bool vertical, double width, double height)
+        {
+            wchar_t xaml[320];
+            std::swprintf(xaml, std::size(xaml),
+                          L"<ItemsPanelTemplate xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">"
+                          L"<ItemsWrapGrid Orientation=\"%s\" ItemWidth=\"%.0f\" ItemHeight=\"%.0f\" /></ItemsPanelTemplate>",
+                          vertical ? L"Vertical" : L"Horizontal", width, height);
+            return Markup::XamlReader::Load(xaml).as<ItemsPanelTemplate>();
+        }
+    }
+
+    Windows::Foundation::Point MainWindow::ScrollOffset()
+    {
+        auto scroller = ListScroller();
+        if (!scroller) return { 0, 0 };
+        return { static_cast<float>(scroller.HorizontalOffset()), static_cast<float>(scroller.VerticalOffset()) };
     }
 
     MainWindow::ItemLayout MainWindow::Layout()
     {
         ItemLayout layout{ List().ActualWidth(), row_height, 0, 0, 1, false };
-        if (m_viewMode <= 0 || m_viewMode > 3) return layout;
+        if (m_viewMode == view_details) return layout;
         layout.tiles = true;
-        layout.width = tile_sizes[m_viewMode].width;
-        layout.height = tile_sizes[m_viewMode].height;
+        if (m_viewMode == view_columns)
+        {
+            layout.column_major = true;
+            layout.width = columns_item_width;
+            layout.height = columns_item_height;
+        }
+        else
+        {
+            const auto tile = tile_size(m_iconZoom);
+            layout.width = tile.width;
+            layout.height = tile.height;
+        }
         if (auto panel = List().ItemsPanelRoot())
         {
-            auto scroller = ListScroller();
-            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
+            const auto offset = ScrollOffset();
             const auto origin = panel.TransformToVisual(List()).TransformPoint({ 0, 0 });
-            layout.origin_x = origin.X;
-            layout.origin_y = origin.Y + offset; // content coordinates, like the marquee's
+            layout.origin_x = origin.X + offset.X; // content coordinates, like the marquee's
+            layout.origin_y = origin.Y + offset.Y;
             layout.columns = std::max(1, static_cast<std::int32_t>(panel.ActualWidth() / layout.width));
+            if (layout.column_major)
+            {
+                // Items per column: what fits in the list's height (the panel is as tall as the view).
+                const double height = std::max(panel.ActualHeight(), List().ActualHeight() - origin.Y);
+                layout.rows = std::max(1, static_cast<std::int32_t>(height / layout.height));
+            }
         }
         return layout;
     }
@@ -4598,33 +4739,43 @@ namespace winrt::Dora::implementation
     void MainWindow::ApplyView()
     {
         auto resources = Root().Resources();
+        const auto tile = tile_size(m_iconZoom);
+        const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
         for (auto& [id, pane] : m_panes)
         {
             auto list = pane->FileList;
             auto& source = pane->source;
-            if (m_viewMode == 0)
+            const bool columns = m_viewMode == view_columns;
+            if (m_viewMode == view_details)
             {
                 list.ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
                 list.ItemContainerStyle(m_detailsStyle);
                 list.ItemTemplate(m_detailsTemplate);
                 source->SetThumbnailSize(0);
             }
+            else if (columns)
+            {
+                list.ItemsPanel(wrap_panel(true, columns_item_width, columns_item_height));
+                list.ItemContainerStyle(resources.Lookup(box_value(L"ColumnsItemStyle")).as<Style>());
+                list.ItemTemplate(resources.Lookup(box_value(L"ColumnsTemplate")).as<DataTemplate>());
+                source->SetThumbnailSize(0);
+            }
             else
             {
-                wchar_t const* panels[]{ L"", L"SmallTilesPanel", L"MediumTilesPanel", L"LargeTilesPanel" };
-                list.ItemsPanel(resources.Lookup(box_value(panels[m_viewMode])).as<ItemsPanelTemplate>());
+                list.ItemsPanel(wrap_panel(false, tile.width, tile.height));
                 list.ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
                 list.ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
-                const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
-                source->SetThumbnailSize(static_cast<std::uint32_t>(tile_sizes[m_viewMode].picture * scale));
+                source->SetThumbnailSize(static_cast<std::uint32_t>(tile.picture * scale));
             }
-            pane->ColumnHeader.Visibility(m_viewMode == 0 ? Visibility::Visible : Visibility::Collapsed); // icons: ... > Sort by
+            // Columns scroll sideways; the others down.
+            ScrollViewer::SetHorizontalScrollMode(list, columns ? ScrollMode::Enabled : ScrollMode::Disabled);
+            ScrollViewer::SetHorizontalScrollBarVisibility(list, columns ? ScrollBarVisibility::Auto : ScrollBarVisibility::Disabled);
+            ScrollViewer::SetVerticalScrollMode(list, columns ? ScrollMode::Disabled : ScrollMode::Enabled);
+            ScrollViewer::SetVerticalScrollBarVisibility(list, columns ? ScrollBarVisibility::Disabled : ScrollBarVisibility::Auto);
+            pane->ColumnHeader.Visibility(m_viewMode == view_details ? Visibility::Visible : Visibility::Collapsed); // others: ... > Sort by
             pane->scroller = nullptr; // the list's scroll viewer is found again for the new panel
         }
-        ViewDetailsItem().IsChecked(m_viewMode == 0);
-        ViewSmallItem().IsChecked(m_viewMode == 1);
-        ViewMediumItem().IsChecked(m_viewMode == 2);
-        ViewLargeItem().IsChecked(m_viewMode == 3);
+        UpdateViewControls();
         if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
         UpdateCounts();
         for (auto& [id, pane] : m_panes)
@@ -4633,19 +4784,135 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::SetViewMode(std::int32_t mode)
+    std::int32_t MainWindow::ViewLevel() const
     {
-        mode = std::clamp(mode, 0, 3);
-        if (mode == m_viewMode) return;
-        m_viewMode = mode;
+        if (m_viewMode != view_icons) return m_viewMode;
+        return 2 + nearest_zoom_index(m_iconZoom);
+    }
+
+    void MainWindow::SetViewLevel(std::int32_t level)
+    {
+        level = std::clamp(level, 0, level_count - 1);
+        if (level == ViewLevel()) return;
+        if (level < 2) m_viewMode = level;
+        else
+        {
+            m_viewMode = view_icons;
+            m_iconZoom = zoom_levels[level - 2];
+        }
         SaveSettings();
         ApplyView();
-        FocusList();
+    }
+
+    void MainWindow::ZoomBy(std::int32_t steps)
+    {
+        SetViewLevel(ViewLevel() + steps);
+    }
+
+    void MainWindow::SetViewMode(std::int32_t mode, bool focus_list)
+    {
+        mode = std::clamp(mode, 0, 2);
+        if (mode == m_viewMode) return;
+        m_viewMode = mode; // Icons comes back at its last zoom
+        SaveSettings();
+        ApplyView();
+        if (focus_list) FocusList();
+    }
+
+    void MainWindow::UpdateViewControls()
+    {
+        const auto zoom_text = std::to_wstring(m_iconZoom) + L"%";
+        wchar_t const* names[]{ L"Details", L"Columns", L"Icons" };
+        const std::wstring chip_text = m_viewMode == view_icons ? zoom_text : std::wstring{ names[m_viewMode] };
+        const bool panel_open = ViewFlyout().IsOpen();
+        auto muted = dora_brush(L"DoraMutedBrush");
+        auto accent = dora_brush(L"DoraAccentBrush");
+        for (auto& [id, pane] : m_panes)
+        {
+            pane->ViewChipIcons.Visibility(m_viewMode == view_icons ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipColumns.Visibility(m_viewMode == view_columns ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipDetails.Visibility(m_viewMode == view_details ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipText.Text(chip_text);
+            // While its panel is open the chip wears the accent (the chip's "on" look).
+            const bool on = panel_open && m_viewChipOpen == pane->ViewButton;
+            pane->ViewButton.Background(on ? dora_brush(L"DoraAccentFillBrush") : dora_brush(L"DoraClearBrush"));
+            pane->ViewButton.Foreground(on ? accent : muted);
+            for (auto const& path : { pane->ViewChipIcons, pane->ViewChipColumns, pane->ViewChipDetails }) path.Stroke(on ? accent : muted);
+            ToolTipService::SetToolTip(pane->ViewButton, box_value(L"View: " + std::wstring{ names[m_viewMode] } +
+                                                                   (m_viewMode == view_icons ? L" " + zoom_text : L"") +
+                                                                   L" (Ctrl + mouse wheel)"));
+        }
+        ViewDetailsItem().IsChecked(m_viewMode == view_details);
+        ViewColumnsItem().IsChecked(m_viewMode == view_columns);
+        ViewIconsItem().IsChecked(m_viewMode == view_icons);
+        ZoomInItem().IsEnabled(ViewLevel() < level_count - 1);
+        ZoomOutItem().IsEnabled(ViewLevel() > 0);
+
+        // The panel: header, the current mode, the slider.
+        ViewValueText().Text(m_viewMode == view_icons ? L"Icons · " + zoom_text : std::wstring{ names[m_viewMode] });
+        ViewModeIconsZoom().Text(m_viewMode == view_icons ? zoom_text : L"");
+        struct ModeRow { Button button; Microsoft::UI::Xaml::Shapes::Path path; std::int32_t mode; };
+        for (auto const& row : { ModeRow{ ViewModeIcons(), ViewModeIconsPath(), view_icons },
+                                 ModeRow{ ViewModeColumns(), ViewModeColumnsPath(), view_columns },
+                                 ModeRow{ ViewModeDetails(), ViewModeDetailsPath(), view_details } })
+        {
+            const bool current = row.mode == m_viewMode;
+            row.button.Background(current ? dora_brush(L"DoraAccentFillBrush") : dora_brush(L"DoraClearBrush"));
+            row.button.Foreground(current ? accent : dora_brush(L"DoraTextBrush"));
+            row.path.Stroke(current ? accent : muted);
+        }
+        m_updatingView = true;
+        ViewSlider().Maximum(level_count - 1);
+        ViewSlider().Value(ViewLevel());
+        m_updatingView = false;
+    }
+
+    void MainWindow::OnListWheel(IInspectable const& sender, PointerRoutedEventArgs const& args)
+    {
+        if ((args.KeyModifiers() & Windows::System::VirtualKeyModifiers::Control) != Windows::System::VirtualKeyModifiers::Control) return;
+        const auto delta = args.GetCurrentPoint(sender.as<UIElement>()).Properties().MouseWheelDelta();
+        if (delta == 0) return;
+        args.Handled(true);
+        EnsureActivePane(sender);
+        WheelZoom(delta);
+    }
+
+    void MainWindow::WheelZoom(std::int32_t delta)
+    {
+        // One stop per notch (precision touchpads send smaller deltas: gather them up).
+        static std::int32_t pending = 0;
+        pending += delta;
+        const auto steps = pending / WHEEL_DELTA;
+        if (steps == 0) return;
+        pending -= steps * WHEEL_DELTA;
+        ZoomBy(steps); // wheel up (away from you) = bigger
     }
 
     void MainWindow::OnViewModeClick(IInspectable const& sender, RoutedEventArgs const&)
     {
-        SetViewMode(std::stoi(std::wstring{ unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) }));
+        // From the view panel: stay in it (it stays open); from the menu: back to the list.
+        SetViewMode(std::stoi(std::wstring{ unbox_value<hstring>(sender.as<FrameworkElement>().Tag()) }),
+                    !sender.try_as<Button>());
+    }
+
+    void MainWindow::OnZoomInClick(IInspectable const&, RoutedEventArgs const&) { ZoomBy(1); }
+    void MainWindow::OnZoomOutClick(IInspectable const&, RoutedEventArgs const&) { ZoomBy(-1); }
+
+    void MainWindow::OnViewFlyoutOpened(IInspectable const&, IInspectable const&)
+    {
+        UpdateViewControls();
+    }
+
+    void MainWindow::OnViewFlyoutClosed(IInspectable const&, IInspectable const&)
+    {
+        UpdateViewControls();
+        m_viewChipOpen = nullptr;
+    }
+
+    void MainWindow::OnViewSliderChanged(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const& args)
+    {
+        if (m_updatingView) return;
+        SetViewLevel(static_cast<std::int32_t>(std::lround(args.NewValue())));
     }
 
     void MainWindow::OnSortMenuClick(IInspectable const& sender, RoutedEventArgs const&)
@@ -4824,6 +5091,13 @@ namespace winrt::Dora::implementation
         };
         pane.NewButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(NewMenu(), sender); });
         pane.MoreButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(ViewMenu(), sender); });
+        pane.ViewButton.Click([this](IInspectable const& sender, auto&&) {
+            EnsureActivePane(sender);
+            m_viewChipOpen = sender.as<Button>();
+            Primitives::FlyoutShowOptions options;
+            options.Placement(Primitives::FlyoutPlacementMode::TopEdgeAlignedRight);
+            ViewFlyout().ShowAt(sender.as<DependencyObject>(), options);
+        });
 
         // Column labels
         pane.NameHeader.Click({ this, &MainWindow::OnNameHeaderClick });
@@ -4853,6 +5127,8 @@ namespace winrt::Dora::implementation
         list.AddHandler(UIElement::PointerMovedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerMoved }), true);
         list.AddHandler(UIElement::PointerReleasedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListPointerReleased }), true);
         list.PointerCaptureLost([this](auto&&, auto&&) { if (m_marqueeActive) EndMarquee(); });
+        // Ctrl+wheel: view and zoom (the list's scroller does not scroll while Ctrl is down).
+        list.AddHandler(UIElement::PointerWheelChangedEvent(), box_value(PointerEventHandler{ this, &MainWindow::OnListWheel }), true);
         // Preview (before the list): the list would otherwise turn Enter into "select only the
         // focused row" before we open the selection.
         list.PreviewKeyDown({ this, &MainWindow::OnFileListKeyDown });
@@ -5068,7 +5344,7 @@ namespace winrt::Dora::implementation
         if (m_active)
         {
             UpdateHeader(); // the window title follows the active split
-            ViewDetailsItem().IsChecked(m_viewMode == 0);
+            UpdateViewControls();
         }
         if (focus) FocusList();
         SaveSession();
@@ -5248,7 +5524,7 @@ namespace winrt::Dora::implementation
         for (auto& [id, pane] : m_panes)
         {
             const bool active = id == m_pane || !several;
-            pane->tabBack.Color(color(active ? L"DoraActiveBrush" : L"DoraTabHoverBrush"));
+            pane->tabBack.Color(color(active ? L"DoraSurfaceBrush" : L"DoraTabHoverBrush")); // active: the card's own colour, so they read as one
             pane->tabFore.Color(color(active ? L"DoraTextBrush" : L"DoraMutedBrush"));
             pane->selection.Color(color(active ? L"DoraSelectionBrush" : L"DoraPressedStrongBrush"));
             pane->selectionHover.Color(color(active ? L"DoraSelectionHoverBrush" : L"DoraPressedStrongBrush"));
@@ -5272,7 +5548,7 @@ namespace winrt::Dora::implementation
         const double width = pane.Card.ActualWidth();
         if (width <= 0) return;
         UpdateSearchWidth(pane);
-        pane.TimingText.Visibility(width < 900 ? Visibility::Collapsed : Visibility::Visible); // timings need room
+        pane.TimingText.Visibility(width < 560 ? Visibility::Collapsed : Visibility::Visible); // free space: only with room to spare
         const bool narrow = width < 760;
         const bool very_narrow = width < 560;
         if (narrow != pane.narrow || very_narrow != pane.veryNarrow)
@@ -5469,9 +5745,10 @@ namespace winrt::Dora::implementation
         });
 
         add(L"view.details", L"Details view", L"VIEW", false, { key('6', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(0); });
-        add(L"view.small", L"Small icons", L"VIEW", false, { key('4', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(1); });
-        add(L"view.medium", L"Medium icons", L"VIEW", false, { key('3', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(2); });
-        add(L"view.large", L"Large icons", L"VIEW", false, { key('2', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(3); });
+        add(L"view.columns", L"Columns view", L"VIEW", false, { key('5', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(1); });
+        add(L"view.icons", L"Icons view", L"VIEW", false, { key('3', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(2); });
+        add(L"view.bigger", L"Bigger (zoom in)", L"VIEW", false, { key(VK_OEM_PLUS, ctrl), key(VK_ADD, ctrl) }, [](MainWindow& w) { w.ZoomBy(1); });
+        add(L"view.smaller", L"Smaller (zoom out)", L"VIEW", false, { key(VK_OEM_MINUS, ctrl), key(VK_SUBTRACT, ctrl) }, [](MainWindow& w) { w.ZoomBy(-1); });
         add(L"app.settings", L"Settings", L"VIEW", false, { key(VK_OEM_COMMA, ctrl) }, [](MainWindow& w) { w.OpenSettings(); });
 
         m_keymap = core::Keymap{ std::move(defaults) };
@@ -5608,9 +5885,10 @@ namespace winrt::Dora::implementation
     {
         auto set = [&](MenuFlyoutItem const& item, wchar_t const* id) { item.KeyboardAcceleratorTextOverride(KeysText(id)); };
         ViewDetailsItem().KeyboardAcceleratorTextOverride(KeysText(L"view.details"));
-        ViewSmallItem().KeyboardAcceleratorTextOverride(KeysText(L"view.small"));
-        ViewMediumItem().KeyboardAcceleratorTextOverride(KeysText(L"view.medium"));
-        ViewLargeItem().KeyboardAcceleratorTextOverride(KeysText(L"view.large"));
+        ViewColumnsItem().KeyboardAcceleratorTextOverride(KeysText(L"view.columns"));
+        ViewIconsItem().KeyboardAcceleratorTextOverride(KeysText(L"view.icons"));
+        ZoomInItem().KeyboardAcceleratorTextOverride(KeysText(L"view.bigger"));
+        ZoomOutItem().KeyboardAcceleratorTextOverride(KeysText(L"view.smaller"));
         set(SettingsItem(), L"app.settings");
         set(NewFolderItem(), L"file.newFolder");
         set(SplitRightItem(), L"split.right");

@@ -306,6 +306,9 @@
 
             <!-- The small checkmark at the start of rows in a multi-selection. -->
             <Style x:Key="DoraRowCheck" TargetType="Button">
+                <!-- Hidden until its binding says otherwise: starting at 1 made the fade-out
+                     transition flash the check on every new row (zooming, switching views). -->
+                <Setter Property="Opacity" Value="0" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="MinWidth" Value="0" />
                 <Setter Property="MinHeight" Value="0" />
