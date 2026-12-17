@@ -52,6 +52,9 @@
     <ClInclude Include="include\dora\core\command_match.h" />
     <ClInclude Include="include\dora\core\terminal.h" />
     <ClInclude Include="include\dora\core\windows_search.h" />
+    <ClInclude Include="include\dora\core\folder_views.h" />
+    <ClInclude Include="include\dora\core\batch_rename.h" />
+    <ClInclude Include="include\dora\core\transfer.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\enumerate.cpp" />
@@ -68,6 +71,9 @@
     <ClCompile Include="src\command_match.cpp" />
     <ClCompile Include="src\terminal.cpp" />
     <ClCompile Include="src\windows_search.cpp" />
+    <ClCompile Include="src\folder_views.cpp" />
+    <ClCompile Include="src\batch_rename.cpp" />
+    <ClCompile Include="src\transfer.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
