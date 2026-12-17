@@ -403,6 +403,74 @@ namespace dora::app::shell
         return ::IsClipboardFormatAvailable(CF_HDROP) != FALSE;
     }
 
+    bool ClipboardPaths(std::vector<std::wstring>& paths, bool& move)
+    {
+        paths.clear();
+        move = false;
+        com_ptr<IDataObject> data;
+        if (FAILED(::OleGetClipboard(data.put()))) return false;
+        FORMATETC drop{ CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
+        STGMEDIUM medium{};
+        if (FAILED(data->GetData(&drop, &medium))) return false;
+        if (auto hdrop = static_cast<HDROP>(::GlobalLock(medium.hGlobal)))
+        {
+            const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < count; ++i)
+            {
+                std::wstring path(::DragQueryFileW(hdrop, i, nullptr, 0) + 1, L'\0');
+                path.resize(::DragQueryFileW(hdrop, i, path.data(), static_cast<UINT>(path.size())));
+                if (!path.empty()) paths.push_back(std::move(path));
+            }
+            ::GlobalUnlock(medium.hGlobal);
+        }
+        ::ReleaseStgMedium(&medium);
+        FORMATETC effect_format{ static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT)), nullptr, DVASPECT_CONTENT, -1,
+                                 TYMED_HGLOBAL };
+        if (SUCCEEDED(data->GetData(&effect_format, &medium)))
+        {
+            if (auto p = static_cast<DWORD*>(::GlobalLock(medium.hGlobal)))
+            {
+                move = (*p & DROPEFFECT_MOVE) != 0;
+                ::GlobalUnlock(medium.hGlobal);
+            }
+            ::ReleaseStgMedium(&medium);
+        }
+        return !paths.empty();
+    }
+
+    void ClearClipboard()
+    {
+        ::OleSetClipboard(nullptr);
+    }
+
+    void TransferItems(HWND owner, std::vector<std::pair<std::wstring, std::wstring>> items, bool move)
+    {
+        on_operation_thread([owner, items = std::move(items), move] {
+            auto op = make_operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD);
+            if (!op) return;
+            std::vector<std::wstring> sources;
+            for (auto const& [source, target] : items)
+            {
+                auto item = item_at(source);
+                auto folder = item_at(parent_path(target));
+                if (!item || !folder) continue;
+                const auto name = leaf(target);
+                if (move) op->MoveItem(item.get(), folder.get(), name.c_str(), nullptr);
+                else op->CopyItem(item.get(), folder.get(), name.c_str(), nullptr);
+                sources.push_back(source);
+            }
+            if (sources.empty()) return;
+            auto sink = winrt::make_self<RecordingSink>(move ? ::dora::core::UndoKind::Move : ::dora::core::UndoKind::Copy, sources);
+            perform(op.get(), sink.get());
+            record(std::move(sink->action));
+        });
+    }
+
+    void RecordUndo(::dora::core::UndoAction action)
+    {
+        record(std::move(action));
+    }
+
     void PasteInto(HWND owner, std::wstring const& folder)
     {
         on_operation_thread([owner, folder] {

@@ -213,6 +213,53 @@ namespace winrt::Dora::implementation
         }
     }
 
+    namespace
+    {
+        // Dora's copy queue, shared by every window of this process. What its jobs put in place
+        // goes to undo when they stop (copy: the copies; move: where the items went).
+        core::TransferQueue& transfer_queue()
+        {
+            static core::TransferQueue queue;
+            static const bool hooked = [] {
+                queue.on_stopped([](core::TransferJob& job) {
+                    auto done = job.take_done();
+                    if (done.empty()) return;
+                    core::UndoAction action;
+                    action.kind = job.move() ? core::UndoKind::Move : core::UndoKind::Copy;
+                    for (auto& [from, to] : done) action.steps.push_back(core::UndoStep{ std::move(from), std::move(to) });
+                    app::shell::RecordUndo(std::move(action));
+                });
+                return true;
+            }();
+            (void)hooked;
+            return queue;
+        }
+
+        // Drive and network paths: Dora's queue copies these itself.
+        bool file_system_path(std::wstring const& path)
+        {
+            if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') return true;
+            return path.starts_with(L"\\\\") && !path.starts_with(L"\\\\?\\") && !path.starts_with(L"\\\\.\\");
+        }
+
+        // "Backup", "E:", "share": how a destination is named in the panel.
+        std::wstring destination_name(std::wstring const& path)
+        {
+            auto trimmed = path;
+            while (trimmed.size() > 3 && trimmed.back() == L'\\') trimmed.pop_back();
+            if (trimmed.size() <= 3 && trimmed.size() >= 2 && trimmed[1] == L':') return trimmed.substr(0, 2);
+            const auto slash = trimmed.find_last_of(L'\\');
+            return slash == std::wstring::npos ? trimmed : trimmed.substr(slash + 1);
+        }
+
+        std::wstring time_left(double seconds)
+        {
+            if (seconds < 50) return L"less than a minute";
+            if (seconds < 90 * 60) return L"about " + std::to_wstring(static_cast<int>(seconds / 60 + 0.5)) + L" min";
+            return L"about " + std::to_wstring(static_cast<int>(seconds / 3600 + 0.5)) + L" h";
+        }
+    }
+
     // ---- construction ------------------------------------------------------------------------
 
     MainWindow::MainWindow()
@@ -339,6 +386,27 @@ namespace winrt::Dora::implementation
         ApplyColumns();
         ApplyView();
         ApplyKeyTexts();
+        // The copy queue's row and panel follow the jobs (design system: Transfers).
+        m_transfersTimer = m_dispatcher.CreateTimer();
+        m_transfersTimer.Interval(std::chrono::milliseconds(300));
+        m_transfersTimer.Tick([weak = get_weak()](auto&&, auto&&) {
+            if (auto self = weak.get()) self->UpdateTransfers();
+        });
+        m_transfersTimer.Start();
+        // Closing Dora stops its transfers: ask first while some still run.
+        AppWindow().Closing([weak = get_weak()](auto&&, Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args) {
+            auto self = weak.get();
+            if (!self || self->m_closeConfirmed) return;
+            bool running = false;
+            for (auto const& job : transfer_queue().jobs())
+            {
+                const auto state = job->state();
+                if (state != core::TransferState::Done && state != core::TransferState::Cancelled) running = true;
+            }
+            if (!running) return;
+            args.Cancel(true);
+            self->ConfirmCloseWithTransfers();
+        });
         // The view panel: Ctrl+wheel keeps working over the list while it is open (input passes
         // through its light-dismiss layer), and over the panel itself the wheel moves the slider.
         ViewFlyout().OverlayInputPassThroughElement(Root());
@@ -2833,7 +2901,7 @@ namespace winrt::Dora::implementation
 
     void MainWindow::PasteHere()
     {
-        if (m_active && !InPlace() && app::shell::CanPaste()) app::shell::PasteInto(m_hwnd, m_active->path);
+        if (m_active && !InPlace() && app::shell::CanPaste()) PasteFiles();
     }
 
     void MainWindow::DeleteSelection(bool permanent)
@@ -3456,8 +3524,8 @@ namespace winrt::Dora::implementation
             });
             co_return;
         }
-        // Windows' own engine: progress, conflicts and undo like Explorer. Live updates show the result.
-        app::shell::TransferPaths(self->m_hwnd, paths, plan.target, plan.move);
+        // Dora's copy queue (or Windows' engine for shell locations). Live updates show the result.
+        self->StartTransfer(std::move(paths), plan.target, plan.move);
     }
 
     // ---- dragging files out --------------------------------------------------------------------
@@ -4084,6 +4152,7 @@ namespace winrt::Dora::implementation
             m_pinnedFolded = read(L"pinnedFolded", false);
             m_detailsPanel = read(L"detailsPanel", false);
             m_folderSizes = read(L"folderSizes", true);
+            m_verifyCopies = read(L"verifyCopies", false);
             m_detailsWidth = std::clamp(static_cast<double>(read_int(L"detailsWidth", 300)), min_details_width, max_details_width);
             m_drivesFolded = read(L"drivesFolded", false);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
@@ -4739,6 +4808,7 @@ namespace winrt::Dora::implementation
             values.Insert(L"pinnedFolded", box_value(m_pinnedFolded));
             values.Insert(L"detailsPanel", box_value(m_detailsPanel));
             values.Insert(L"folderSizes", box_value(m_folderSizes));
+            values.Insert(L"verifyCopies", box_value(m_verifyCopies));
             values.Insert(L"detailsWidth", box_value(static_cast<std::int32_t>(m_detailsWidth)));
             values.Insert(L"drivesFolded", box_value(m_drivesFolded));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
@@ -5271,6 +5341,539 @@ namespace winrt::Dora::implementation
         if (auto self = weak.get()) self->m_dialogOpen = false;
     }
 
+    // ---- copy queue (design system: Transfers) -------------------------------------------------
+
+    void MainWindow::StartTransfer(std::vector<std::wstring> paths, std::wstring target, bool move)
+    {
+        if (paths.empty() || target.empty()) return;
+        const bool ours = file_system_path(target) && std::all_of(paths.begin(), paths.end(), file_system_path);
+        if (!ours)
+        {
+            app::shell::TransferPaths(m_hwnd, paths, target, move); // Windows' engine knows the shell's locations
+            return;
+        }
+        StopLivePreview(P()); // a previewed file is held open
+        transfer_queue().add(std::move(paths), std::move(target), move, core::TransferOptions{ m_verifyCopies });
+        UpdateTransfers();
+    }
+
+    void MainWindow::PasteFiles()
+    {
+        if (!m_active || InPlace()) return;
+        std::vector<std::wstring> paths;
+        bool move = false;
+        if (file_system_path(m_active->path) && app::shell::ClipboardPaths(paths, move) &&
+            std::all_of(paths.begin(), paths.end(), file_system_path))
+        {
+            StartTransfer(std::move(paths), m_active->path, move);
+            if (move) app::shell::ClearClipboard(); // a cut is used up once pasted, like in Explorer
+            return;
+        }
+        app::shell::PasteInto(m_hwnd, m_active->path);
+    }
+
+    fire_and_forget MainWindow::ConfirmCloseWithTransfers()
+    {
+        if (m_dialogOpen) co_return;
+        auto weak = get_weak();
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.RequestedTheme(Root().ActualTheme());
+        dialog.Title(box_value(L"Transfers are still running"));
+        TextBlock body;
+        body.Text(L"Closing Dora stops them. What was already copied stays.");
+        body.TextWrapping(TextWrapping::Wrap);
+        dialog.Content(body);
+        dialog.PrimaryButtonText(L"Stop and close");
+        dialog.CloseButtonText(L"Keep going");
+        dialog.DefaultButton(ContentDialogButton::Close);
+        m_dialogOpen = true;
+        const auto result = co_await dialog.ShowAsync();
+        auto self = weak.get();
+        if (!self) co_return;
+        self->m_dialogOpen = false;
+        if (result != ContentDialogResult::Primary) co_return;
+        for (auto const& job : transfer_queue().jobs()) transfer_queue().cancel(job->id());
+        self->m_closeConfirmed = true;
+        self->Close();
+    }
+
+    MainWindow::TransferRowUi MainWindow::MakeTransferRow(std::uint64_t id, bool move)
+    {
+        TransferRowUi ui;
+        ui.root = StackPanel{};
+        ui.separator = Border{};
+        ui.separator.Height(1);
+        ui.separator.Margin(ThicknessHelper::FromLengths(8, 0, 8, 0));
+        ui.separator.Background(dora_brush(L"DoraOverlayBorderBrush"));
+        ui.root.Children().Append(ui.separator);
+
+        StackPanel job;
+        job.Padding(ThicknessHelper::FromUniformLength(10));
+        job.Spacing(6);
+        ui.root.Children().Append(job);
+
+        // Title line, with Pause/Resume and Cancel (or a check when done).
+        Grid line;
+        line.ColumnSpacing(4);
+        for (auto width : { GridLengthHelper::FromValueAndType(1, GridUnitType::Star), GridLengthHelper::Auto(), GridLengthHelper::Auto() })
+        {
+            ColumnDefinition c;
+            c.Width(width);
+            line.ColumnDefinitions().Append(c);
+        }
+        ui.title = TextBlock{};
+        ui.title.VerticalAlignment(VerticalAlignment::Center);
+        ui.title.TextTrimming(TextTrimming::CharacterEllipsis);
+        ui.title.Foreground(dora_brush(L"DoraTextBrush"));
+        line.Children().Append(ui.title);
+        auto icon_button = [&](wchar_t const* glyph, wchar_t const* tip, std::int32_t column, FontIcon& icon) {
+            Button b;
+            b.Style(app_resource<Style>(L"DoraQuietButton"));
+            b.Width(28);
+            b.Height(28);
+            b.Padding(ThicknessHelper::FromUniformLength(0));
+            b.HorizontalContentAlignment(HorizontalAlignment::Center);
+            b.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+            icon = FontIcon{};
+            icon.Glyph(glyph);
+            icon.FontSize(14);
+            icon.Foreground(dora_brush(L"DoraMutedBrush"));
+            b.Content(icon);
+            ToolTipService::SetToolTip(b, box_value(tip));
+            Grid::SetColumn(b, column);
+            line.Children().Append(b);
+            return b;
+        };
+        ui.pause = icon_button(L"\uE769", L"Pause", 1, ui.pauseIcon);
+        FontIcon cancel_icon{ nullptr };
+        ui.cancel = icon_button(L"\uE711", L"Cancel", 2, cancel_icon);
+        ui.tick = FontIcon{};
+        ui.tick.Glyph(L"\uE73E");
+        ui.tick.FontSize(14);
+        ui.tick.Width(28);
+        ui.tick.Foreground(dora_brush(L"DoraAccentBrush"));
+        ui.tick.Visibility(Visibility::Collapsed);
+        Grid::SetColumn(ui.tick, 2);
+        line.Children().Append(ui.tick);
+        job.Children().Append(line);
+        ui.pause.Click([weak = get_weak(), id](auto&&, auto&&) {
+            auto self = weak.get();
+            if (!self) return;
+            if (auto j = transfer_queue().find(id)) transfer_queue().pause(id, !j->snapshot().paused);
+            self->UpdateTransfers();
+        });
+        ui.cancel.Click([weak = get_weak(), id](auto&&, auto&&) {
+            transfer_queue().cancel(id);
+            if (auto self = weak.get()) self->UpdateTransfers();
+        });
+
+        ui.bar = ProgressBar{};
+        ui.bar.Maximum(1000);
+        ui.bar.Height(4);
+        ui.bar.MinHeight(4);
+        ui.bar.CornerRadius(CornerRadiusHelper::FromUniformRadius(2));
+        ui.bar.Background(dora_brush(L"DoraTrackBrush"));
+        ui.bar.Foreground(dora_brush(L"DoraAccentBrush"));
+        job.Children().Append(ui.bar);
+
+        ui.meta = TextBlock{};
+        ui.meta.FontSize(12);
+        ui.meta.Foreground(dora_brush(L"DoraFaintBrush"));
+        ui.meta.TextTrimming(TextTrimming::CharacterEllipsis);
+        job.Children().Append(ui.meta);
+
+        auto mini = [](wchar_t const* text, wchar_t const* back, wchar_t const* hover) {
+            Button b;
+            b.Style(app_resource<Style>(L"DoraQuietButton"));
+            b.Resources().Insert(box_value(L"ButtonBackgroundPointerOver"), dora_brush(hover));
+            b.Resources().Insert(box_value(L"ButtonBackgroundPressed"), dora_brush(hover));
+            b.Content(box_value(text));
+            b.FontSize(12);
+            b.Height(24);
+            b.Padding(ThicknessHelper::FromLengths(8, 0, 8, 0));
+            b.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+            b.Background(dora_brush(back));
+            b.Foreground(dora_brush(L"DoraTextBrush"));
+            return b;
+        };
+
+        // Clashes: asked once for all of them.
+        ui.ask = StackPanel{};
+        ui.ask.Spacing(8);
+        ui.ask.Padding(ThicknessHelper::FromUniformLength(10));
+        ui.ask.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
+        ui.ask.Background(dora_brush(L"DoraOverlayHoverBrush"));
+        ui.ask.Margin(ThicknessHelper::FromLengths(0, 2, 0, 0));
+        ui.ask.Visibility(Visibility::Collapsed);
+        ui.askText = TextBlock{};
+        ui.askText.TextWrapping(TextWrapping::Wrap);
+        ui.askText.Foreground(dora_brush(L"DoraTextBrush"));
+        ui.ask.Children().Append(ui.askText);
+        StackPanel answers;
+        answers.Orientation(Orientation::Horizontal);
+        answers.Spacing(6);
+        for (auto const& [text, choice] : { std::pair{ L"Replace", core::ClashChoice::Replace }, std::pair{ L"Skip", core::ClashChoice::Skip },
+                                            std::pair{ L"Keep both", core::ClashChoice::KeepBoth } })
+        {
+            auto b = mini(text, L"DoraOverlayPressedBrush", L"DoraDividerBrush");
+            b.Click([weak = get_weak(), id, choice = choice](auto&&, auto&&) {
+                transfer_queue().answer(id, choice);
+                if (auto self = weak.get()) self->UpdateTransfers();
+            });
+            answers.Children().Append(b);
+        }
+        ui.ask.Children().Append(answers);
+        job.Children().Append(ui.ask);
+
+        // Failures: retry, or hand them to Windows.
+        ui.fail = Grid{};
+        ui.fail.ColumnSpacing(8);
+        ui.fail.Margin(ThicknessHelper::FromLengths(0, 2, 0, 0));
+        ui.fail.Visibility(Visibility::Collapsed);
+        {
+            ColumnDefinition a;
+            a.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            ColumnDefinition b;
+            b.Width(GridLengthHelper::Auto());
+            ui.fail.ColumnDefinitions().Append(a);
+            ui.fail.ColumnDefinitions().Append(b);
+        }
+        ui.failText = TextBlock{};
+        ui.failText.VerticalAlignment(VerticalAlignment::Center);
+        ui.failText.TextTrimming(TextTrimming::CharacterEllipsis);
+        ui.failText.Foreground(dora_brush(L"DoraDangerBrush"));
+        ui.fail.Children().Append(ui.failText);
+        StackPanel retries;
+        retries.Orientation(Orientation::Horizontal);
+        retries.Spacing(6);
+        Grid::SetColumn(retries, 1);
+        auto retry = mini(L"Retry", L"DoraOverlayHoverBrush", L"DoraOverlayPressedBrush");
+        retry.Click([weak = get_weak(), id](auto&&, auto&&) {
+            transfer_queue().retry(id);
+            if (auto self = weak.get()) self->UpdateTransfers();
+        });
+        auto windows = mini(L"Retry with Windows", L"DoraOverlayHoverBrush", L"DoraOverlayPressedBrush");
+        ToolTipService::SetToolTip(windows, box_value(L"Windows' own copy, which can ask for administrator rights"));
+        windows.Click([weak = get_weak(), id, move](auto&&, auto&&) {
+            auto self = weak.get();
+            auto job = transfer_queue().find(id);
+            if (!self || !job) return;
+            std::vector<std::pair<std::wstring, std::wstring>> items;
+            for (auto& f : job->take_failures()) items.emplace_back(std::move(f.source), std::move(f.target));
+            if (!items.empty()) app::shell::TransferItems(self->m_hwnd, std::move(items), move);
+            self->UpdateTransfers();
+        });
+        retries.Children().Append(retry);
+        retries.Children().Append(windows);
+        ui.fail.Children().Append(retries);
+        job.Children().Append(ui.fail);
+        ui.failList = StackPanel{};
+        ui.failList.Spacing(2);
+        ui.failList.Visibility(Visibility::Collapsed);
+        job.Children().Append(ui.failList);
+        return ui;
+    }
+
+    void MainWindow::UpdateTransfers()
+    {
+        using State = core::TransferState;
+        const auto jobs = transfer_queue().jobs();
+        std::vector<core::TransferSnapshot> snaps;
+        snaps.reserve(jobs.size());
+        for (auto const& job : jobs) snaps.push_back(job->snapshot());
+        const auto now = std::chrono::steady_clock::now();
+        const bool panel_open = TransfersFlyout().IsOpen();
+
+        std::size_t active = 0, needs_answer = 0, failed_unseen = 0, items = 0;
+        bool all_paused = true, failed_move = false, any_move = false;
+        std::uint64_t bytes_done = 0, bytes_total = 0, files_done = 0, files_total = 0;
+        for (auto const& s : snaps)
+        {
+            const bool running = s.state == State::Waiting || s.state == State::Counting || s.state == State::Running;
+            if (running || s.state == State::NeedsAnswer)
+            {
+                bytes_done += s.bytes_done;
+                bytes_total += s.bytes_total;
+                files_done += s.files_done;
+                files_total += s.files_total;
+            }
+            if (running)
+            {
+                ++active;
+                items += s.items;
+                any_move = any_move || s.move;
+                if (!s.paused) all_paused = false;
+            }
+            if (s.state == State::NeedsAnswer) ++needs_answer;
+            if (!s.failures.empty())
+            {
+                if (panel_open) m_transferFailuresSeen.insert(s.id);
+                else if (!m_transferFailuresSeen.contains(s.id))
+                {
+                    failed_unseen += s.failures.size();
+                    failed_move = s.move;
+                }
+            }
+        }
+
+        // The sidebar row: while there is something to show, and 5 s after the last job ends well.
+        const bool busy = active || needs_answer || failed_unseen;
+        if (busy) m_transfersIdleSince = {};
+        else if (m_transfersShown && m_transfersIdleSince == std::chrono::steady_clock::time_point{}) m_transfersIdleSince = now;
+        const bool show = busy || panel_open || (m_transfersShown && now - m_transfersIdleSince < std::chrono::seconds(5));
+        if (show != m_transfersShown)
+        {
+            m_transfersShown = show;
+            TransfersRow().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+            if (!show) m_transfersIdleSince = {};
+        }
+        if (show)
+        {
+            const double fraction = bytes_total ? static_cast<double>(bytes_done) / static_cast<double>(bytes_total)
+                                    : files_total ? static_cast<double>(files_done) / static_cast<double>(files_total)
+                                                  : (busy ? 0.0 : 1.0);
+            const double clamped = std::clamp(fraction, 0.0, 1.0);
+            std::wstring label;
+            wchar_t const* dot = nullptr;
+            if (needs_answer)
+            {
+                dot = L"DoraWarnBrush";
+                label = L"Waiting for you";
+            }
+            else if (failed_unseen && !active)
+            {
+                dot = L"DoraDangerBrush";
+                label = group_digits(failed_unseen) + (failed_move ? L" couldn't be moved" : L" couldn't be copied");
+            }
+            else if (active > 1) label = std::to_wstring(active) + L" transfers";
+            else if (active == 1)
+            {
+                if (all_paused) label = L"Paused";
+                else label = std::wstring{ any_move ? L"Moving " : L"Copying " } + group_digits(items) + (items == 1 ? L" item" : L" items");
+            }
+            else label = L"Done";
+            TransfersLabel().Text(label);
+            TransfersDot().Visibility(dot ? Visibility::Visible : Visibility::Collapsed);
+            if (dot) TransfersDot().Fill(dora_brush(dot));
+            TransfersRing().Visibility(dot ? Visibility::Collapsed : Visibility::Visible);
+            TransfersRing().Value(active || needs_answer ? clamped * 1000 : 1000);
+            TransfersPercent().Text(active || needs_answer ? std::to_wstring(static_cast<int>(clamped * 100)) + L"%" : L"");
+            TransfersLine().Visibility(active || needs_answer ? Visibility::Visible : Visibility::Collapsed);
+            TransfersLineScale().ScaleX(clamped);
+            TransfersRow().Background(dora_brush(panel_open ? L"DoraAccentFillBrush" : L"DoraClearBrush"));
+        }
+        if (!panel_open) return;
+
+        // The panel: one block per job, in the order they started.
+        bool any_finished = false;
+        std::unordered_set<std::uint64_t> alive;
+        auto list = TransfersList().Children();
+        std::uint32_t position = 0;
+        for (auto const& s : snaps)
+        {
+            alive.insert(s.id);
+            auto it = m_transferRows.find(s.id);
+            if (it == m_transferRows.end()) it = m_transferRows.emplace(s.id, MakeTransferRow(s.id, s.move)).first;
+            auto& ui = it->second;
+            std::uint32_t at = 0;
+            if (!list.IndexOf(ui.root, at)) list.InsertAt(position, ui.root);
+            else if (at != position)
+            {
+                list.RemoveAt(at);
+                list.InsertAt(position, ui.root);
+            }
+            ui.separator.Visibility(position == 0 ? Visibility::Collapsed : Visibility::Visible);
+            ++position;
+
+            const bool done = s.state == State::Done;
+            const bool cancelled = s.state == State::Cancelled;
+            if (done || cancelled) any_finished = true;
+            const auto where = destination_name(s.destination);
+            const auto count = group_digits(s.items) + (s.items == 1 ? L" item" : L" items");
+            const std::wstring verb = done ? (s.move ? L"Moved " : L"Copied ") : (s.move ? L"Moving " : L"Copying ");
+            if (auto key = verb + count + L"\n" + where; key != ui.titleKey)
+            {
+                ui.titleKey = key;
+                ui.title.Inlines().Clear();
+                Microsoft::UI::Xaml::Documents::Run lead;
+                lead.Text(verb + count + L" to ");
+                Microsoft::UI::Xaml::Documents::Run name;
+                name.Text(where);
+                name.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
+                ui.title.Inlines().Append(lead);
+                ui.title.Inlines().Append(name);
+                ToolTipService::SetToolTip(ui.title, box_value(s.destination));
+            }
+            const bool live = !done && !cancelled;
+            ui.pause.Visibility(live ? Visibility::Visible : Visibility::Collapsed);
+            ui.cancel.Visibility(live ? Visibility::Visible : Visibility::Collapsed);
+            ui.tick.Visibility(done && s.failures.empty() ? Visibility::Visible : Visibility::Collapsed);
+            ui.pauseIcon.Glyph(s.paused ? L"\uE768" : L"\uE769");
+            ToolTipService::SetToolTip(ui.pause, box_value(s.paused ? L"Resume" : L"Pause"));
+
+            const double fraction = s.bytes_total ? static_cast<double>(s.bytes_done) / static_cast<double>(s.bytes_total)
+                                    : s.files_total ? static_cast<double>(s.files_done) / static_cast<double>(s.files_total)
+                                                    : 0.0;
+            ui.bar.Visibility(live ? Visibility::Visible : Visibility::Collapsed);
+            ui.bar.Value(std::clamp(fraction, 0.0, 1.0) * 1000);
+            ui.bar.Foreground(dora_brush(s.paused ? L"DoraFaintBrush" : L"DoraAccentBrush"));
+
+            // Speed, smoothed over the updates.
+            if (ui.lastAt != std::chrono::steady_clock::time_point{})
+            {
+                const double seconds = std::chrono::duration<double>(now - ui.lastAt).count();
+                if (seconds >= 0.25)
+                {
+                    const double instant = s.bytes_done >= ui.lastBytes ? static_cast<double>(s.bytes_done - ui.lastBytes) / seconds : 0.0;
+                    ui.rate = ui.rate == 0 ? instant : ui.rate * 0.7 + instant * 0.3;
+                    ui.lastBytes = s.bytes_done;
+                    ui.lastAt = now;
+                }
+            }
+            else
+            {
+                ui.lastBytes = s.bytes_done;
+                ui.lastAt = now;
+            }
+
+            const std::wstring amount = s.bytes_total ? core::format_size(s.bytes_done) + L" of " + core::format_size(s.bytes_total)
+                                                      : group_digits(static_cast<std::size_t>(s.files_done)) + L" of " +
+                                                            group_digits(static_cast<std::size_t>(s.files_total)) + L" items";
+            std::wstring meta;
+            switch (s.state)
+            {
+            case State::Waiting: meta = L"Waiting"; break;
+            case State::Counting: meta = L"Counting\u2026"; break;
+            case State::Running:
+                if (s.paused) meta = L"Paused \u00B7 " + amount;
+                else if (s.verifying) meta = L"Checking copies\u2026 \u00B7 " + amount;
+                else
+                {
+                    meta = amount;
+                    if (ui.rate > 1024 && s.bytes_total > s.bytes_done)
+                    {
+                        meta += L" \u00B7 " + core::format_size(static_cast<std::uint64_t>(ui.rate)) + L"/s \u00B7 " +
+                                time_left(static_cast<double>(s.bytes_total - s.bytes_done) / ui.rate) + L" left";
+                    }
+                }
+                break;
+            case State::NeedsAnswer: meta = amount; break;
+            case State::Done:
+                meta = s.failures.empty() ? L"Done \u00B7 " + group_digits(static_cast<std::size_t>(s.files_total)) +
+                                                (s.files_total == 1 ? L" item" : L" items") +
+                                                (s.bytes_total ? L" \u00B7 " + core::format_size(s.bytes_total) : L"")
+                                          : L"Done \u00B7 " + group_digits(static_cast<std::size_t>(s.files_done)) + L" of " +
+                                                group_digits(static_cast<std::size_t>(s.files_total)) + L" items";
+                break;
+            case State::Cancelled: meta = L"Cancelled"; break;
+            }
+            ui.meta.Text(meta);
+
+            const bool asking = s.state == State::NeedsAnswer && s.clashes > 0;
+            ui.ask.Visibility(asking ? Visibility::Visible : Visibility::Collapsed);
+            if (asking)
+            {
+                if (auto key = std::to_wstring(s.clashes) + L"\n" + where; key != ui.askKey)
+                {
+                    ui.askKey = key;
+                    ui.askText.Inlines().Clear();
+                    Microsoft::UI::Xaml::Documents::Run lead;
+                    lead.Text(group_digits(s.clashes) + (s.clashes == 1 ? L" item already exists in " : L" items already exist in "));
+                    Microsoft::UI::Xaml::Documents::Run name;
+                    name.Text(where);
+                    name.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
+                    ui.askText.Inlines().Append(lead);
+                    ui.askText.Inlines().Append(name);
+                }
+            }
+
+            const bool failing = !s.failures.empty() && (done || s.state == State::NeedsAnswer);
+            ui.fail.Visibility(failing ? Visibility::Visible : Visibility::Collapsed);
+            ui.failList.Visibility(failing ? Visibility::Visible : Visibility::Collapsed);
+            if (failing)
+            {
+                ui.failText.Text(group_digits(s.failures.size()) + (s.move ? L" couldn't be moved" : L" couldn't be copied"));
+                if (auto key = std::to_wstring(s.failures.size()) + L"\n" + s.failures.front().source; key != ui.failKey)
+                {
+                    ui.failKey = key;
+                    ui.failList.Children().Clear();
+                    constexpr std::size_t shown = 5;
+                    for (std::size_t i = 0; i < s.failures.size() && i < shown; ++i)
+                    {
+                        Grid row;
+                        row.ColumnSpacing(12);
+                        ColumnDefinition a;
+                        a.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+                        ColumnDefinition b;
+                        b.Width(GridLengthHelper::Auto());
+                        row.ColumnDefinitions().Append(a);
+                        row.ColumnDefinitions().Append(b);
+                        TextBlock name;
+                        name.Text(leaf_name(s.failures[i].source));
+                        name.TextTrimming(TextTrimming::CharacterEllipsis);
+                        name.Foreground(dora_brush(L"DoraTextBrush"));
+                        ToolTipService::SetToolTip(name, box_value(s.failures[i].source));
+                        TextBlock reason;
+                        reason.Text(failure_reason(s.failures[i].error));
+                        reason.FontSize(12);
+                        reason.VerticalAlignment(VerticalAlignment::Center);
+                        reason.Foreground(dora_brush(L"DoraFaintBrush"));
+                        Grid::SetColumn(reason, 1);
+                        row.Children().Append(name);
+                        row.Children().Append(reason);
+                        ui.failList.Children().Append(row);
+                    }
+                    if (s.failures.size() > shown)
+                    {
+                        TextBlock more;
+                        more.Text(L"and " + group_digits(s.failures.size() - shown) + L" more");
+                        more.FontSize(12);
+                        more.Foreground(dora_brush(L"DoraFaintBrush"));
+                        ui.failList.Children().Append(more);
+                    }
+                }
+            }
+        }
+        // Jobs cleared away: their blocks go too.
+        for (auto it = m_transferRows.begin(); it != m_transferRows.end();)
+        {
+            if (alive.contains(it->first))
+            {
+                ++it;
+                continue;
+            }
+            std::uint32_t at = 0;
+            if (list.IndexOf(it->second.root, at)) list.RemoveAt(at);
+            it = m_transferRows.erase(it);
+        }
+        TransfersClearButton().Visibility(any_finished ? Visibility::Visible : Visibility::Collapsed);
+    }
+
+    void MainWindow::OnTransfersRowClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        Primitives::FlyoutShowOptions options;
+        options.Placement(Primitives::FlyoutPlacementMode::RightEdgeAlignedBottom);
+        TransfersFlyout().ShowAt(TransfersRow(), options);
+    }
+
+    void MainWindow::OnTransfersClearClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        transfer_queue().clear_finished();
+        UpdateTransfers();
+    }
+
+    void MainWindow::OnTransfersFlyoutOpened(IInspectable const&, IInspectable const&)
+    {
+        UpdateTransfers();
+    }
+
+    void MainWindow::OnTransfersFlyoutClosed(IInspectable const&, IInspectable const&)
+    {
+        UpdateTransfers();
+        FocusList();
+    }
+
     fire_and_forget MainWindow::OpenBatchRename()
     {
         if (!m_active || InPlace() || m_dialogOpen) co_return;
@@ -5636,6 +6239,9 @@ namespace winrt::Dora::implementation
         panel.Children().Append(theme);
         auto mica = check(L"Translucent window background (Mica)", m_mica);
 
+        panel.Children().Append(heading(L"COPYING"));
+        auto verify = check(L"Check each copy against the original (slower)", m_verifyCopies);
+
         ScrollViewer scroll;
         scroll.Content(panel);
         scroll.Height(500);
@@ -5846,6 +6452,7 @@ namespace winrt::Dora::implementation
         self->m_startFolder = trim_trailing_slash(std::wstring{ folder.Text() });
         self->m_theme = std::max(0, theme.SelectedIndex());
         self->m_mica = mica.IsChecked().Value();
+        self->m_verifyCopies = verify.IsChecked().Value();
         if (const bool on = sizes.IsChecked().Value(); on != self->m_folderSizes)
         {
             self->m_folderSizes = on;

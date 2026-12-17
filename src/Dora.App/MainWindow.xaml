@@ -643,6 +643,36 @@
                     </StackPanel>
                 </Grid>
                 <StackPanel x:Name="DrivesPanel" Spacing="2" />
+                <!-- Dora's copy queue (design system: Transfers): shown while there is a job; opens its panel. -->
+                <Button x:Name="TransfersRow" Style="{StaticResource DoraQuietButton}" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Height="40" Padding="10,0"
+                        CornerRadius="9" Margin="0,16,0,-14" Visibility="Collapsed" Click="OnTransfersRowClick"
+                        AutomationProperties.Name="Transfers">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ProgressRing x:Name="TransfersRing" Width="16" Height="16" MinWidth="16" MinHeight="16" IsIndeterminate="False"
+                                      Maximum="1000" VerticalAlignment="Center"
+                                      Foreground="{StaticResource DoraAccentBrush}" Background="{StaticResource DoraTrackBrush}" />
+                        <Ellipse x:Name="TransfersDot" Width="8" Height="8" Visibility="Collapsed" HorizontalAlignment="Center"
+                                 VerticalAlignment="Center" />
+                        <TextBlock x:Name="TransfersLabel" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   Foreground="{StaticResource DoraTextBrush}" />
+                        <TextBlock x:Name="TransfersPercent" Grid.Column="2" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{StaticResource DoraFaintBrush}" />
+                        <Border x:Name="TransfersLine" Grid.ColumnSpan="3" Height="2" CornerRadius="1" VerticalAlignment="Bottom"
+                                Margin="0,0,0,4" Background="{StaticResource DoraTrackBrush}">
+                            <Border Background="{StaticResource DoraAccentBrush}" CornerRadius="1" RenderTransformOrigin="0,0.5">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="TransfersLineScale" ScaleX="0" />
+                                </Border.RenderTransform>
+                            </Border>
+                        </Border>
+                    </Grid>
+                </Button>
                 <StackPanel x:Name="SystemPanel" Spacing="2" Margin="0,16,0,0" />
             </StackPanel>
         </ScrollViewer>
@@ -863,6 +893,51 @@
                                     ToolTipService.ToolTip="Show every folder this way" />
                         </Grid>
                     </Grid>
+                </Flyout>
+            </Button.Flyout>
+        </Button>
+        <!-- The copy queue's panel (design system: Transfers), shown beside TransfersRow; its jobs are made in code. -->
+        <Button x:Name="TransfersHost" Visibility="Collapsed">
+            <Button.Flyout>
+                <Flyout x:Name="TransfersFlyout" Placement="RightEdgeAlignedBottom" Opened="OnTransfersFlyoutOpened" Closed="OnTransfersFlyoutClosed">
+                    <Flyout.FlyoutPresenterStyle>
+                        <Style TargetType="FlyoutPresenter">
+                            <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />
+                            <Setter Property="BorderBrush" Value="{StaticResource DoraOverlayBorderBrush}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="CornerRadius" Value="12" />
+                            <Setter Property="Padding" Value="8" />
+                            <Setter Property="MinWidth" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="MaxWidth" Value="2000" />
+                            <Setter Property="MaxHeight" Value="2000" />
+                            <Setter Property="ScrollViewer.VerticalScrollMode" Value="Disabled" />
+                            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+                        </Style>
+                    </Flyout.FlyoutPresenterStyle>
+                    <StackPanel Width="384">
+                        <StackPanel.Resources>
+                            <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
+                            <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+                            <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                            <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+                        </StackPanel.Resources>
+                        <Grid Padding="10,2,0,6" MinHeight="30">
+                            <TextBlock Text="TRANSFERS" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button x:Name="TransfersClearButton" Content="Clear finished" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Style="{StaticResource DoraQuietButton}" Background="{StaticResource DoraOverlayHoverBrush}"
+                                    Foreground="{StaticResource DoraTextBrush}" FontSize="12" Height="24" Padding="8,0" CornerRadius="7"
+                                    Click="OnTransfersClearClick" Visibility="Collapsed">
+                                <Button.Resources>
+                                    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraOverlayPressedBrush" />
+                                </Button.Resources>
+                            </Button>
+                        </Grid>
+                        <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="TransfersList" />
+                        </ScrollViewer>
+                    </StackPanel>
                 </Flyout>
             </Button.Flyout>
         </Button>

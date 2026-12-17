@@ -1,5 +1,7 @@
 #pragma once
 
+#include "dora/core/undo.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -27,6 +29,18 @@ namespace dora::app::shell
 
     // True when the clipboard holds files.
     bool CanPaste();
+
+    // The full paths of the files on the clipboard, and whether they were cut (to be moved).
+    // False when it holds no files. UI thread.
+    bool ClipboardPaths(std::vector<std::wstring>& paths, bool& move);
+    void ClearClipboard(); // a cut is used up once pasted
+
+    // Hands items to Windows' own copy engine, each to its exact target path (Dora's copy queue:
+    // "Retry with Windows", which can ask for administrator rights). Background thread.
+    void TransferItems(HWND owner, std::vector<std::pair<std::wstring, std::wstring>> items, bool move);
+
+    // Adds an action done outside these functions (Dora's copy queue) to undo. Any thread.
+    void RecordUndo(::dora::core::UndoAction action);
 
     // Pastes clipboard files into `folder` (copy, or move after a cut). Background thread.
     void PasteInto(HWND owner, std::wstring const& folder);

@@ -16,7 +16,9 @@
 #include <array>
 #include <cstdio>
 #include <functional>
+#include <chrono>
 #include <map>
+#include <unordered_set>
 #include <optional>
 #include <deque>
 
@@ -214,6 +216,10 @@ namespace winrt::Dora::implementation
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnViewResetClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTransfersRowClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTransfersClearClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnTransfersFlyoutOpened(IInspectable const&, IInspectable const&);
+        void OnTransfersFlyoutClosed(IInspectable const&, IInspectable const&);
         void OnViewForAllClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnZoomInClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDetailsPanelClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -556,6 +562,42 @@ namespace winrt::Dora::implementation
         std::wstring StartLocation() const;
         fire_and_forget OpenSettings();
         fire_and_forget OpenBatchRename(); // several items selected (design system: BatchRename)
+
+        // Dora's copy queue (design system: Transfers). Paste and drops of file-system items go
+        // through it; anything else (phones, other shell locations) through Windows' own copy.
+        void StartTransfer(std::vector<std::wstring> paths, std::wstring target, bool move);
+        void PasteFiles();
+        fire_and_forget ConfirmCloseWithTransfers();
+        void UpdateTransfers(); // the sidebar row and, while open, the panel (timer)
+        struct TransferRowUi
+        {
+            Microsoft::UI::Xaml::Controls::StackPanel root{ nullptr };
+            Microsoft::UI::Xaml::Controls::Border separator{ nullptr };
+            Microsoft::UI::Xaml::Controls::TextBlock title{ nullptr };
+            Microsoft::UI::Xaml::Controls::Button pause{ nullptr };
+            Microsoft::UI::Xaml::Controls::FontIcon pauseIcon{ nullptr };
+            Microsoft::UI::Xaml::Controls::Button cancel{ nullptr };
+            Microsoft::UI::Xaml::Controls::FontIcon tick{ nullptr };
+            Microsoft::UI::Xaml::Controls::ProgressBar bar{ nullptr };
+            Microsoft::UI::Xaml::Controls::TextBlock meta{ nullptr };
+            Microsoft::UI::Xaml::Controls::StackPanel ask{ nullptr };
+            Microsoft::UI::Xaml::Controls::TextBlock askText{ nullptr };
+            Microsoft::UI::Xaml::Controls::Grid fail{ nullptr };
+            Microsoft::UI::Xaml::Controls::TextBlock failText{ nullptr };
+            Microsoft::UI::Xaml::Controls::StackPanel failList{ nullptr };
+            std::wstring titleKey, askKey, failKey; // what the texts were made from
+            std::uint64_t lastBytes = 0;
+            std::chrono::steady_clock::time_point lastAt{};
+            double rate = 0; // bytes per second, smoothed
+        };
+        TransferRowUi MakeTransferRow(std::uint64_t id, bool move);
+        std::map<std::uint64_t, TransferRowUi> m_transferRows;
+        std::unordered_set<std::uint64_t> m_transferFailuresSeen; // their failures were shown in the panel
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_transfersTimer{ nullptr };
+        std::chrono::steady_clock::time_point m_transfersIdleSince{};
+        bool m_transfersShown = false;
+        bool m_verifyCopies = false;   // Settings > Copying
+        bool m_closeConfirmed = false; // closing although transfers run
         fire_and_forget ShowProblems(std::wstring title, std::wstring text); // a plain message with OK
         std::int64_t SelectedCount();
         fire_and_forget SuggestPathsAsync(std::wstring text, bool navigate_to_best);
