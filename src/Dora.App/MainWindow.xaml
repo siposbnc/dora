@@ -739,7 +739,7 @@
             </Button.Flyout>
         </Button>
         <!-- The view panel behind each split's view chip (design system: ViewControl). One panel,
-             shown at the clicked chip; it acts on the active split's view (the view is window-wide). -->
+             shown at the clicked chip; it acts on the active split's folder (each folder keeps its own view). -->
         <Button x:Name="ViewHost" Visibility="Collapsed">
             <Button.Flyout>
                 <Flyout x:Name="ViewFlyout" Placement="TopEdgeAlignedRight" Opened="OnViewFlyoutOpened" Closed="OnViewFlyoutClosed">
@@ -833,8 +833,35 @@
                                 <StaticResource x:Key="SliderThumbBorderBrushPressed" ResourceKey="DoraOverlayBrush" />
                             </Slider.Resources>
                         </Slider>
-                        <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="Ctrl + mouse wheel" FontSize="12" Margin="10,8,0,0"
-                                   Foreground="{StaticResource DoraFaintBrush}" />
+                        <!-- Whose view it is: this folder's own (Reset, Use for all) or every folder's. -->
+                        <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="0,8,0,0" Padding="10,8,0,0" ColumnSpacing="6" MinHeight="32"
+                              BorderThickness="0,1,0,0" BorderBrush="{StaticResource DoraOverlayBorderBrush}">
+                            <Grid.Resources>
+                                <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraOverlayPressedBrush" />
+                                <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />
+                                <Style x:Key="ViewMiniButton" TargetType="Button" BasedOn="{StaticResource DoraQuietButton}">
+                                    <Setter Property="Background" Value="{StaticResource DoraOverlayHoverBrush}" />
+                                    <Setter Property="Foreground" Value="{StaticResource DoraTextBrush}" />
+                                    <Setter Property="FontSize" Value="12" />
+                                    <Setter Property="Height" Value="24" />
+                                    <Setter Property="Padding" Value="8,0" />
+                                    <Setter Property="CornerRadius" Value="7" />
+                                </Style>
+                            </Grid.Resources>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="ViewScopeText" Text="Same as all folders" FontSize="12" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraFaintBrush}" />
+                            <Button x:Name="ViewResetButton" Grid.Column="1" Content="Reset" Style="{StaticResource ViewMiniButton}"
+                                    Click="OnViewResetClick" Visibility="Collapsed"
+                                    ToolTipService.ToolTip="Show this folder like all the others" />
+                            <Button x:Name="ViewForAllButton" Grid.Column="2" Content="Use for all" Style="{StaticResource ViewMiniButton}"
+                                    Click="OnViewForAllClick" Visibility="Collapsed"
+                                    ToolTipService.ToolTip="Show every folder this way" />
+                        </Grid>
                     </Grid>
                 </Flyout>
             </Button.Flyout>

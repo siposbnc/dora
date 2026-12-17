@@ -16,6 +16,7 @@
 #include "FolderSizes.h"
 #include "ContentSearch.h"
 #include "dora/core/command_match.h"
+#include "dora/core/folder_views.h"
 #include <limits>
 
 #include <winternl.h>
@@ -739,6 +740,7 @@ namespace winrt::Dora::implementation
         auto& pane = *PaneById(tab->pane);
         tab->path = trim_trailing_slash(std::move(path));
         tab->sort = sort;
+        ApplyFolderView(*tab); // the folder's own view (and sort), or the one all folders use
 
         TabViewItem item;
         item.Tag(box_value(tab->id));
@@ -1176,6 +1178,15 @@ namespace winrt::Dora::implementation
         tab.contents = false;
         FilterBox().Text(L"");
         tab.path = std::move(path);
+        // The new folder's own view (and sort), or the one all folders use.
+        ApplyFolderView(tab);
+        if (P().appliedMode != tab.view_mode || (tab.view_mode == view_icons && P().appliedZoom != tab.icon_zoom))
+        {
+            ApplyPaneTemplate(P(), false);
+            m_source->Reset(VisibleEntries(tab), tab.path);
+        }
+        UpdateSortArrows();
+        UpdateViewControls();
         tab.select_after_load = std::move(select_name);
         tab.first_visible = 0;
         // Until the new folder arrives, the old rows stay visible but dimmed, so a fast folder
@@ -1551,6 +1562,7 @@ namespace winrt::Dora::implementation
     void MainWindow::ShowActiveTab()
     {
         auto& tab = *m_active;
+        ApplyPaneTemplate(P(), false); // this tab's folder may have another view than the last one shown here
         FilterBox().Text(tab.search.empty() ? tab.filter : tab.search);
         SubfoldersToggle().IsChecked(!tab.search.empty() && !tab.contents);
         ContentsToggle().IsChecked(!tab.search.empty() && tab.contents);
@@ -1562,6 +1574,7 @@ namespace winrt::Dora::implementation
         TimingText().Text(tab.timing);
         List().Opacity(tab.stale ? 0.4 : 1.0);
         SetBusy(tab, tab.busy); // refresh the "Loading…" panel for this tab
+        UpdateViewControls();
         if (tab.error != 0) ShowMessage(error_text(tab.error));
         else ShowMessage(tab.loaded && tab.entries && tab.entries->empty() ? L"This folder is empty." : L"");
 
@@ -1720,6 +1733,7 @@ namespace winrt::Dora::implementation
         }
         UpdateSortArrows();
         ResortAsync(m_active);
+        RememberFolderView();
         SaveSession();
     }
 
@@ -2106,7 +2120,7 @@ namespace winrt::Dora::implementation
         {
             // Plain arrows only: Alt/Ctrl/Shift+arrow keep their own meanings. In icon views the
             // arrows move between tiles (Backspace / Alt+Up go up).
-            if (m_viewMode != view_details) break;
+            if (ViewMode() != view_details) break;
             if (::GetKeyState(VK_SHIFT) < 0 || ::GetKeyState(VK_CONTROL) < 0 || ::GetKeyState(VK_MENU) < 0) break;
             if (args.Key() == Windows::System::VirtualKey::Left)
             {
@@ -3058,7 +3072,7 @@ namespace winrt::Dora::implementation
                     if (!self || !self->m_marqueeActive) return;
                     // Near the top/bottom edge (Columns: left/right): scroll, faster the further out
                     // the pointer is.
-                    const bool sideways = self->m_viewMode == view_columns;
+                    const bool sideways = self->ViewMode() == view_columns;
                     const double extent = sideways ? self->List().ActualWidth() : self->List().ActualHeight();
                     const double at = sideways ? self->m_marqueeLast.X : self->m_marqueeLast.Y;
                     double step = 0;
@@ -4060,6 +4074,8 @@ namespace winrt::Dora::implementation
                 m_viewMode = view_icons;
                 m_iconZoom = old == 1 ? 75 : old == 2 ? 100 : 150;
             }
+            m_defaultSort.key = static_cast<core::SortKey>(std::clamp(read_int(L"defaultSortKey", 0), 0, static_cast<int>(core::SortKey::Attributes)));
+            m_defaultSort.ascending = read(L"defaultSortAscending", true);
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             m_pinnedFolded = read(L"pinnedFolded", false);
             m_detailsPanel = read(L"detailsPanel", false);
@@ -4713,6 +4729,8 @@ namespace winrt::Dora::implementation
             values.Insert(L"columns", box_value(m_columns));
             values.Insert(L"viewMode", box_value(m_viewMode));
             values.Insert(L"iconZoom", box_value(m_iconZoom));
+            values.Insert(L"defaultSortKey", box_value(static_cast<std::int32_t>(m_defaultSort.key)));
+            values.Insert(L"defaultSortAscending", box_value(m_defaultSort.ascending));
             values.Insert(L"startMode", box_value(m_startMode));
             values.Insert(L"pinnedFolded", box_value(m_pinnedFolded));
             values.Insert(L"detailsPanel", box_value(m_detailsPanel));
@@ -4757,7 +4775,7 @@ namespace winrt::Dora::implementation
             auto root = container ? container.ContentTemplateRoot().try_as<FrameworkElement>() : nullptr;
             auto name_text = root ? root.FindName(L"NameText").try_as<TextBlock>() : nullptr;
             if (!name_text) return;
-            const bool tiles = self->m_viewMode == view_icons;
+            const bool tiles = self->ViewMode() == view_icons;
             const auto at = name_text.TransformToVisual(self->MarqueeLayer()).TransformPoint({ 0, 0 });
             const double list_right = self->List().ActualWidth() - 8;
             box.FontSize(name_text.FontSize());
@@ -4765,7 +4783,7 @@ namespace winrt::Dora::implementation
             box.HorizontalTextAlignment(tiles ? TextAlignment::Center : TextAlignment::Left); // the one TextBox honours (tiles: centred like the name)
             box.TextWrapping(tiles ? TextWrapping::Wrap : TextWrapping::NoWrap);
             double width = name_text.ActualWidth();
-            if (self->m_viewMode == view_columns) width = std::max(width, 320.0); // long names may run over the next column
+            if (self->ViewMode() == view_columns) width = std::max(width, 320.0); // long names may run over the next column
             else if (!tiles) width = std::max(width + 24, 320.0);                 // Details: room to type a longer name
             width = std::min(width, std::max(80.0, list_right - at.X));
             Canvas::SetLeft(box, at.X);
@@ -5519,8 +5537,8 @@ namespace winrt::Dora::implementation
                                              PaneOfElement(sender) == &P()
                                          ? 0.6
                                          : 1.0);
-        if (m_viewMode != 0) return; // columns exist in the details view only
         auto* pane = PaneOfElement(sender);
+        if (!pane || pane->appliedMode != view_details) return; // columns exist in the details view only
         const std::int32_t shown = pane && pane->narrow ? 0 : m_columns;
         auto grid = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
         if (!grid || grid.ColumnDefinitions().Size() < 7) return;
@@ -5608,9 +5626,9 @@ namespace winrt::Dora::implementation
     MainWindow::ItemLayout MainWindow::Layout()
     {
         ItemLayout layout{ List().ActualWidth(), row_height, 0, 0, 1, false };
-        if (m_viewMode == view_details) return layout;
+        if (ViewMode() == view_details) return layout;
         layout.tiles = true;
-        if (m_viewMode == view_columns)
+        if (ViewMode() == view_columns)
         {
             layout.column_major = true;
             layout.width = columns_item_width;
@@ -5618,7 +5636,7 @@ namespace winrt::Dora::implementation
         }
         else
         {
-            const auto tile = tile_size(m_iconZoom);
+            const auto tile = tile_size(IconZoom());
             layout.width = tile.width;
             layout.height = tile.height;
         }
@@ -5639,45 +5657,52 @@ namespace winrt::Dora::implementation
         return layout;
     }
 
+    void MainWindow::ApplyPaneTemplate(Pane& pane, bool force)
+    {
+        const std::int32_t mode = pane.tab ? pane.tab->view_mode : m_viewMode;
+        const std::int32_t zoom = pane.tab ? pane.tab->icon_zoom : m_iconZoom;
+        if (!force && pane.appliedMode == mode && (mode != view_icons || pane.appliedZoom == zoom)) return;
+        pane.appliedMode = mode;
+        pane.appliedZoom = zoom;
+        auto resources = Root().Resources();
+        const auto tile = tile_size(zoom);
+        const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
+        auto list = pane.FileList;
+        auto& source = pane.source;
+        const bool columns = mode == view_columns;
+        if (mode == view_details)
+        {
+            list.ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
+            list.ItemContainerStyle(m_detailsStyle);
+            list.ItemTemplate(m_detailsTemplate);
+            source->SetThumbnailSize(0);
+        }
+        else if (columns)
+        {
+            list.ItemsPanel(wrap_panel(true, columns_item_width, columns_item_height));
+            list.ItemContainerStyle(resources.Lookup(box_value(L"ColumnsItemStyle")).as<Style>());
+            list.ItemTemplate(resources.Lookup(box_value(L"ColumnsTemplate")).as<DataTemplate>());
+            source->SetThumbnailSize(0);
+        }
+        else
+        {
+            list.ItemsPanel(wrap_panel(false, tile.width, tile.height));
+            list.ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
+            list.ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
+            source->SetThumbnailSize(static_cast<std::uint32_t>(tile.picture * scale));
+        }
+        // Columns scroll sideways; the others down.
+        ScrollViewer::SetHorizontalScrollMode(list, columns ? ScrollMode::Enabled : ScrollMode::Disabled);
+        ScrollViewer::SetHorizontalScrollBarVisibility(list, columns ? ScrollBarVisibility::Auto : ScrollBarVisibility::Disabled);
+        ScrollViewer::SetVerticalScrollMode(list, columns ? ScrollMode::Disabled : ScrollMode::Enabled);
+        ScrollViewer::SetVerticalScrollBarVisibility(list, columns ? ScrollBarVisibility::Disabled : ScrollBarVisibility::Auto);
+        pane.ColumnHeader.Visibility(mode == view_details ? Visibility::Visible : Visibility::Collapsed); // others: ... > Sort by
+        pane.scroller = nullptr; // the list's scroll viewer is found again for the new panel
+    }
+
     void MainWindow::ApplyView()
     {
-        auto resources = Root().Resources();
-        const auto tile = tile_size(m_iconZoom);
-        const double scale = Root().XamlRoot() ? Root().XamlRoot().RasterizationScale() : 1.0;
-        for (auto& [id, pane] : m_panes)
-        {
-            auto list = pane->FileList;
-            auto& source = pane->source;
-            const bool columns = m_viewMode == view_columns;
-            if (m_viewMode == view_details)
-            {
-                list.ItemsPanel(resources.Lookup(box_value(L"DetailsPanel")).as<ItemsPanelTemplate>());
-                list.ItemContainerStyle(m_detailsStyle);
-                list.ItemTemplate(m_detailsTemplate);
-                source->SetThumbnailSize(0);
-            }
-            else if (columns)
-            {
-                list.ItemsPanel(wrap_panel(true, columns_item_width, columns_item_height));
-                list.ItemContainerStyle(resources.Lookup(box_value(L"ColumnsItemStyle")).as<Style>());
-                list.ItemTemplate(resources.Lookup(box_value(L"ColumnsTemplate")).as<DataTemplate>());
-                source->SetThumbnailSize(0);
-            }
-            else
-            {
-                list.ItemsPanel(wrap_panel(false, tile.width, tile.height));
-                list.ItemContainerStyle(resources.Lookup(box_value(L"TileItemStyle")).as<Style>());
-                list.ItemTemplate(resources.Lookup(box_value(L"TileTemplate")).as<DataTemplate>());
-                source->SetThumbnailSize(static_cast<std::uint32_t>(tile.picture * scale));
-            }
-            // Columns scroll sideways; the others down.
-            ScrollViewer::SetHorizontalScrollMode(list, columns ? ScrollMode::Enabled : ScrollMode::Disabled);
-            ScrollViewer::SetHorizontalScrollBarVisibility(list, columns ? ScrollBarVisibility::Auto : ScrollBarVisibility::Disabled);
-            ScrollViewer::SetVerticalScrollMode(list, columns ? ScrollMode::Disabled : ScrollMode::Enabled);
-            ScrollViewer::SetVerticalScrollBarVisibility(list, columns ? ScrollBarVisibility::Disabled : ScrollBarVisibility::Auto);
-            pane->ColumnHeader.Visibility(m_viewMode == view_details ? Visibility::Visible : Visibility::Collapsed); // others: ... > Sort by
-            pane->scroller = nullptr; // the list's scroll viewer is found again for the new panel
-        }
+        for (auto& [id, pane] : m_panes) ApplyPaneTemplate(*pane, true);
         UpdateViewControls();
         ApplyDetailsPanel();
         if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
@@ -5688,23 +5713,132 @@ namespace winrt::Dora::implementation
         }
     }
 
+    std::int32_t MainWindow::ViewMode() const
+    {
+        return m_active ? m_active->view_mode : m_viewMode;
+    }
+
+    std::int32_t MainWindow::IconZoom() const
+    {
+        return m_active ? m_active->icon_zoom : m_iconZoom;
+    }
+
+    namespace
+    {
+        // The folders' own views, shared by every window of this process; kept in
+        // LocalFolder\folder-views.txt.
+        struct FolderViewStore
+        {
+            core::FolderViews views;
+            std::wstring file;
+            bool loaded = false;
+        };
+
+        FolderViewStore& folder_view_store()
+        {
+            static FolderViewStore store;
+            if (!store.loaded)
+            {
+                store.loaded = true;
+                try
+                {
+                    store.file = std::wstring{ Windows::Storage::ApplicationData::Current().LocalFolder().Path() } + L"\\folder-views.txt";
+                    store.views.load_file(store.file);
+                }
+                catch (...)
+                {
+                }
+            }
+            return store;
+        }
+
+        void save_folder_views()
+        {
+            auto& store = folder_view_store();
+            if (!store.file.empty()) store.views.save_file(store.file);
+        }
+    }
+
+    void MainWindow::ApplyFolderView(TabState& tab)
+    {
+        if (auto view = folder_view_store().views.find(tab.path))
+        {
+            tab.view_mode = std::clamp(view->mode, 0, 2);
+            tab.icon_zoom = zoom_levels[nearest_zoom_index(view->zoom)];
+            tab.sort = view->sort;
+        }
+        else
+        {
+            tab.view_mode = m_viewMode;
+            tab.icon_zoom = m_iconZoom;
+            tab.sort = m_defaultSort;
+        }
+    }
+
+    void MainWindow::RememberFolderView()
+    {
+        if (!m_active || m_active->path.empty()) return;
+        auto& tab = *m_active;
+        core::FolderView view{ tab.view_mode, tab.icon_zoom, tab.sort };
+        // Back to exactly the view all folders use: nothing of its own to keep.
+        if (view == core::FolderView{ m_viewMode, m_iconZoom, m_defaultSort }) folder_view_store().views.forget(tab.path);
+        else folder_view_store().views.remember(tab.path, view);
+        save_folder_views();
+        UpdateViewControls();
+    }
+
+    void MainWindow::ResetFolderView()
+    {
+        if (!m_active) return;
+        folder_view_store().views.forget(m_active->path);
+        save_folder_views();
+        const auto old_sort = m_active->sort;
+        ApplyFolderView(*m_active);
+        if (old_sort.key != m_active->sort.key || old_sort.ascending != m_active->sort.ascending) ResortAsync(m_active);
+        UpdateSortArrows();
+        ApplyView();
+    }
+
+    void MainWindow::UseViewForAll()
+    {
+        if (!m_active) return;
+        m_viewMode = m_active->view_mode;
+        m_iconZoom = m_active->icon_zoom;
+        m_defaultSort = m_active->sort;
+        folder_view_store().views.clear();
+        save_folder_views();
+        SaveSettings();
+        // Every open tab now shows its folder this way.
+        for (auto const& tab : m_tabs)
+        {
+            const bool resort = tab->sort.key != m_defaultSort.key || tab->sort.ascending != m_defaultSort.ascending;
+            ApplyFolderView(*tab);
+            if (resort && tab->loaded) ResortAsync(tab);
+        }
+        UpdateSortArrows();
+        ApplyView();
+    }
+
+    void MainWindow::OnViewResetClick(IInspectable const&, RoutedEventArgs const&) { ResetFolderView(); }
+    void MainWindow::OnViewForAllClick(IInspectable const&, RoutedEventArgs const&) { UseViewForAll(); }
+
     std::int32_t MainWindow::ViewLevel() const
     {
-        if (m_viewMode != view_icons) return m_viewMode;
-        return 2 + nearest_zoom_index(m_iconZoom);
+        if (ViewMode() != view_icons) return ViewMode();
+        return 2 + nearest_zoom_index(IconZoom());
     }
 
     void MainWindow::SetViewLevel(std::int32_t level)
     {
         level = std::clamp(level, 0, level_count - 1);
-        if (level == ViewLevel()) return;
-        if (level < 2) m_viewMode = level;
+        if (!m_active || level == ViewLevel()) return;
+        if (level < 2) m_active->view_mode = level;
         else
         {
-            m_viewMode = view_icons;
-            m_iconZoom = zoom_levels[level - 2];
+            m_active->view_mode = view_icons;
+            m_active->icon_zoom = zoom_levels[level - 2];
         }
-        SaveSettings();
+        RememberFolderView();
         ApplyView();
     }
 
@@ -5716,51 +5850,61 @@ namespace winrt::Dora::implementation
     void MainWindow::SetViewMode(std::int32_t mode, bool focus_list)
     {
         mode = std::clamp(mode, 0, 2);
-        if (mode == m_viewMode) return;
-        m_viewMode = mode; // Icons comes back at its last zoom
-        SaveSettings();
+        if (!m_active || mode == ViewMode()) return;
+        m_active->view_mode = mode; // Icons comes back at its last zoom
+        RememberFolderView();
         ApplyView();
         if (focus_list) FocusList();
     }
 
     void MainWindow::UpdateViewControls()
     {
-        const auto zoom_text = std::to_wstring(m_iconZoom) + L"%";
         wchar_t const* names[]{ L"Details", L"Columns", L"Icons" };
-        const std::wstring chip_text = m_viewMode == view_icons ? zoom_text : std::wstring{ names[m_viewMode] };
         const bool panel_open = ViewFlyout().IsOpen();
         auto muted = dora_brush(L"DoraMutedBrush");
         auto accent = dora_brush(L"DoraAccentBrush");
         for (auto& [id, pane] : m_panes)
         {
-            pane->ViewChipIcons.Visibility(m_viewMode == view_icons ? Visibility::Visible : Visibility::Collapsed);
-            pane->ViewChipColumns.Visibility(m_viewMode == view_columns ? Visibility::Visible : Visibility::Collapsed);
-            pane->ViewChipDetails.Visibility(m_viewMode == view_details ? Visibility::Visible : Visibility::Collapsed);
-            pane->ViewChipText.Text(chip_text);
+            // Each split's chip: the view of the folder it shows.
+            const std::int32_t pane_mode = std::clamp(pane->tab ? pane->tab->view_mode : m_viewMode, 0, 2);
+            const auto pane_zoom = std::to_wstring(pane->tab ? pane->tab->icon_zoom : m_iconZoom) + L"%";
+            pane->ViewChipIcons.Visibility(pane_mode == view_icons ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipColumns.Visibility(pane_mode == view_columns ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipDetails.Visibility(pane_mode == view_details ? Visibility::Visible : Visibility::Collapsed);
+            pane->ViewChipText.Text(pane_mode == view_icons ? pane_zoom : std::wstring{ names[pane_mode] });
             // While its panel is open the chip wears the accent (the chip's "on" look).
             const bool on = panel_open && m_viewChipOpen == pane->ViewButton;
             pane->ViewButton.Background(on ? dora_brush(L"DoraAccentFillBrush") : dora_brush(L"DoraClearBrush"));
             pane->ViewButton.Foreground(on ? accent : muted);
             for (auto const& path : { pane->ViewChipIcons, pane->ViewChipColumns, pane->ViewChipDetails }) path.Stroke(on ? accent : muted);
-            ToolTipService::SetToolTip(pane->ViewButton, box_value(L"View: " + std::wstring{ names[m_viewMode] } +
-                                                                   (m_viewMode == view_icons ? L" " + zoom_text : L"") +
+            ToolTipService::SetToolTip(pane->ViewButton, box_value(L"View: " + std::wstring{ names[pane_mode] } +
+                                                                   (pane_mode == view_icons ? L" " + pane_zoom : L"") +
                                                                    L" (Ctrl + mouse wheel)"));
         }
-        ViewDetailsItem().IsChecked(m_viewMode == view_details);
-        ViewColumnsItem().IsChecked(m_viewMode == view_columns);
-        ViewIconsItem().IsChecked(m_viewMode == view_icons);
+        if (m_scoped) return; // inside WithPane: the panel and menus belong to the active split
+
+        // The panel and the menus: the active folder's view.
+        const std::int32_t mode = std::clamp(ViewMode(), 0, 2);
+        const auto zoom_text = std::to_wstring(IconZoom()) + L"%";
+        const bool own = m_active && folder_view_store().views.find(m_active->path).has_value();
+        ViewScopeText().Text(own ? L"This folder only" : L"Same as all folders");
+        ViewResetButton().Visibility(own ? Visibility::Visible : Visibility::Collapsed);
+        ViewForAllButton().Visibility(own ? Visibility::Visible : Visibility::Collapsed);
+        ViewDetailsItem().IsChecked(mode == view_details);
+        ViewColumnsItem().IsChecked(mode == view_columns);
+        ViewIconsItem().IsChecked(mode == view_icons);
         ZoomInItem().IsEnabled(ViewLevel() < level_count - 1);
         ZoomOutItem().IsEnabled(ViewLevel() > 0);
 
         // The panel: header, the current mode, the slider.
-        ViewValueText().Text(m_viewMode == view_icons ? L"Icons · " + zoom_text : std::wstring{ names[m_viewMode] });
-        ViewModeIconsZoom().Text(m_viewMode == view_icons ? zoom_text : L"");
+        ViewValueText().Text(mode == view_icons ? L"Icons · " + zoom_text : std::wstring{ names[mode] });
+        ViewModeIconsZoom().Text(mode == view_icons ? zoom_text : L"");
         struct ModeRow { Button button; Microsoft::UI::Xaml::Shapes::Path path; std::int32_t mode; };
         for (auto const& row : { ModeRow{ ViewModeIcons(), ViewModeIconsPath(), view_icons },
                                  ModeRow{ ViewModeColumns(), ViewModeColumnsPath(), view_columns },
                                  ModeRow{ ViewModeDetails(), ViewModeDetailsPath(), view_details } })
         {
-            const bool current = row.mode == m_viewMode;
+            const bool current = row.mode == mode;
             row.button.Background(current ? dora_brush(L"DoraAccentFillBrush") : dora_brush(L"DoraClearBrush"));
             row.button.Foreground(current ? accent : dora_brush(L"DoraTextBrush"));
             row.path.Stroke(current ? accent : muted);
@@ -6689,6 +6833,8 @@ namespace winrt::Dora::implementation
         add(L"view.bigger", L"Bigger (zoom in)", L"VIEW", false, { key(VK_OEM_PLUS, ctrl), key(VK_ADD, ctrl) }, [](MainWindow& w) { w.ZoomBy(1); });
         add(L"view.smaller", L"Smaller (zoom out)", L"VIEW", false, { key(VK_OEM_MINUS, ctrl), key(VK_SUBTRACT, ctrl) }, [](MainWindow& w) { w.ZoomBy(-1); });
         add(L"view.detailsPanel", L"Details panel", L"VIEW", false, { key('P', alt | shift) }, [](MainWindow& w) { w.ToggleDetailsPanel(); });
+        add(L"view.resetFolder", L"Reset this folder's view", L"VIEW", false, {}, [](MainWindow& w) { w.ResetFolderView(); });
+        add(L"view.forAll", L"Use this view for all folders", L"VIEW", false, {}, [](MainWindow& w) { w.UseViewForAll(); });
         add(L"view.hidden", L"Show hidden files", L"VIEW", false, {}, [](MainWindow& w) {
             w.ApplyViewOptions(!w.m_showHidden, w.m_showSystem, w.m_showExtensions);
         });

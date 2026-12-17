@@ -45,6 +45,9 @@ namespace dora::core
         std::wstring save() const;
         // Reads what save() wrote; lines that don't parse are skipped.
         void load(std::wstring_view text);
+        // The same, as a UTF-8 file (written to a temporary file first, then swapped in).
+        bool save_file(std::wstring const& file) const;
+        bool load_file(std::wstring const& file);
 
     private:
         struct Entry

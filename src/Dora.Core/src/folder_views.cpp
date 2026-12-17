@@ -114,4 +114,50 @@ namespace dora::core
             remember(line.substr(from), view);
         }
     }
+
+    bool FolderViews::save_file(std::wstring const& file) const
+    {
+        const auto text = save();
+        std::string bytes;
+        if (!text.empty())
+        {
+            const int size = ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+            bytes.resize(static_cast<std::size_t>(size));
+            ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), size, nullptr, nullptr);
+        }
+        const auto temp = file + L".tmp";
+        HANDLE h = ::CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        DWORD written = 0;
+        const bool ok = ::WriteFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr) && written == bytes.size();
+        ::CloseHandle(h);
+        if (!ok) return false;
+        return ::MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+    }
+
+    bool FolderViews::load_file(std::wstring const& file)
+    {
+        HANDLE h = ::CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        LARGE_INTEGER size{};
+        std::string bytes;
+        bool ok = ::GetFileSizeEx(h, &size) && size.QuadPart < (64ll << 20);
+        if (ok)
+        {
+            bytes.resize(static_cast<std::size_t>(size.QuadPart));
+            DWORD read = 0;
+            ok = bytes.empty() || (::ReadFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) && read == bytes.size());
+        }
+        ::CloseHandle(h);
+        if (!ok) return false;
+        std::wstring text;
+        if (!bytes.empty())
+        {
+            const int count = ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+            text.resize(static_cast<std::size_t>(count));
+            ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), count);
+        }
+        load(text);
+        return true;
+    }
 }

@@ -32,6 +32,8 @@ namespace winrt::Dora::implementation
         std::vector<std::wstring> back;
         std::vector<std::wstring> forward;
         ::dora::core::SortOrder sort{};
+        std::int32_t view_mode = 0;           // its folder's view (design system: ViewControl): 0 details, 1 columns, 2 icons
+        std::int32_t icon_zoom = 100;         // icons: percent of a 96 px picture
 
         ::dora::app::EntrySnapshot entries;   // last snapshot (partial while loading)
         bool loaded = false;                  // a complete listing has arrived
@@ -157,6 +159,8 @@ namespace winrt::Dora::implementation
         std::wstring previewPath;            // the file it shows or loads
         std::uint64_t previewGeneration = 0;
         bool previewTall = false;            // the preview block fills the panel's height
+        std::int32_t appliedMode = -1; // the view its list is templated for (ApplyPaneTemplate)
+        std::int32_t appliedZoom = 0;
         bool narrow = false; // too narrow for the optional columns and the wide search box
         bool veryNarrow = false;
     };
@@ -209,6 +213,8 @@ namespace winrt::Dora::implementation
         void OnContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const&,
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnViewResetClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnViewForAllClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnZoomInClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnDetailsPanelClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnZoomOutClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -490,7 +496,16 @@ namespace winrt::Dora::implementation
         void SaveSettings();
         void ApplyTheme();
         void ApplyColumns();
-        void ApplyView();
+        void ApplyView();                                // re-templates every split for its tab's view
+        void ApplyPaneTemplate(Pane& pane, bool force);  // the split's list, for the view of the tab it shows
+        // The view of the active tab's folder (inside WithPane: that split's).
+        std::int32_t ViewMode() const;
+        std::int32_t IconZoom() const;
+        // Per-folder views: what a folder was last shown as, else the view of all folders.
+        void ApplyFolderView(TabState& tab);
+        void RememberFolderView(); // the active tab's view, for its folder
+        void ResetFolderView();    // the active folder forgets its own view
+        void UseViewForAll();      // the active folder's view becomes every folder's
         void SetViewMode(std::int32_t mode, bool focus_list = true);
         // The view as one scale (design system: ViewControl): 0 Details, 1 Columns, then the icon
         // zoom levels. Ctrl+wheel, the view panel's slider and Ctrl+= / Ctrl+- move along it.
@@ -555,8 +570,11 @@ namespace winrt::Dora::implementation
         std::int32_t m_columns = column_type; // optional columns shown: 1 created, 2 type, 4 extension, 8 attributes
         std::uint32_t m_columnsVersion = 0;
         std::vector<std::pair<Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem, std::int32_t>> m_columnToggles;
+        // The view of folders that have none of their own (saved as "viewMode", "iconZoom",
+        // "defaultSort..."); a folder's own view lives in its tab (TabState::view_mode...).
         std::int32_t m_viewMode = 0;      // 0 details, 1 columns, 2 icons
         std::int32_t m_iconZoom = 100;    // icons: percent of a 96 px picture (one of zoom_levels)
+        ::dora::core::SortOrder m_defaultSort{};
         bool m_updatingView = false;      // setting the slider from code: not a change by the person
         Microsoft::UI::Xaml::Controls::Button m_viewChipOpen{ nullptr }; // the chip whose panel is open
         Microsoft::UI::Xaml::DataTemplate m_detailsTemplate{ nullptr };
