@@ -44,6 +44,8 @@ namespace winrt::Dora::implementation
 
         // Views (m_viewMode) and the icon zoom levels (see "views" below).
         constexpr std::int32_t view_details = 0, view_columns = 1, view_icons = 2;
+        constexpr double min_details_width = 240, max_details_width = 900; // the details panel (dragged)
+        constexpr double min_list_width = 520;                              // what the list keeps next to it
         constexpr std::int32_t zoom_levels[]{ 50, 75, 100, 125, 150, 200, 250, 300 }; // icons, % of a 96 px picture
         constexpr std::int32_t level_count = 2 + static_cast<std::int32_t>(std::size(zoom_levels));
 
@@ -3924,7 +3926,7 @@ namespace winrt::Dora::implementation
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
             m_pinnedFolded = read(L"pinnedFolded", false);
             m_detailsPanel = read(L"detailsPanel", false);
-            m_detailsWidth = std::clamp(read_int(L"detailsWidth", 300), 240, 900);
+            m_detailsWidth = std::clamp(static_cast<double>(read_int(L"detailsWidth", 300)), min_details_width, max_details_width);
             m_drivesFolded = read(L"drivesFolded", false);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
@@ -4038,6 +4040,12 @@ namespace winrt::Dora::implementation
         }
     }
 
+    double MainWindow::DetailsWidthFor(double card_width) const
+    {
+        if (card_width <= 0) return m_detailsWidth;
+        return std::clamp(m_detailsWidth, min_details_width, std::max(min_details_width, card_width - min_list_width));
+    }
+
     void MainWindow::OnDetailsPanelClick(IInspectable const&, RoutedEventArgs const&)
     {
         ToggleDetailsPanel();
@@ -4058,8 +4066,10 @@ namespace winrt::Dora::implementation
             auto& p = *pane;
             // Only where there is room for it next to the list.
             const double width = p.Card.ActualWidth();
-            p.detailsShown = m_detailsPanel && (width <= 0 || width >= 600 + m_detailsWidth);
-            p.DetailsPanel.Width(m_detailsWidth);
+            // Shown whenever the list can keep min_list_width next to the narrowest panel; a wide panel
+            // gives way to the list (DetailsWidthFor) rather than disappearing.
+            p.detailsShown = m_detailsPanel && (width <= 0 || width >= min_list_width + min_details_width);
+            p.DetailsPanel.Width(DetailsWidthFor(width));
             p.DetailsPanel.Visibility(p.detailsShown ? Visibility::Visible : Visibility::Collapsed);
             if (!p.detailsShown) StopLivePreview(p);
             p.DetailsToggle.Background(dora_brush(m_detailsPanel ? L"DoraAccentFillBrush" : L"DoraClearBrush"));
@@ -4466,7 +4476,7 @@ namespace winrt::Dora::implementation
             if (!p || !sender.as<UIElement>().CapturePointer(args.Pointer())) return;
             drag->on = true;
             drag->start_x = args.GetCurrentPoint(p->Card).Position().X;
-            drag->start_width = m_detailsWidth;
+            drag->start_width = p->DetailsPanel.ActualWidth() > 0 ? p->DetailsPanel.ActualWidth() : m_detailsWidth;
             args.Handled(true);
         });
         grip.PointerMoved([this, drag, id](IInspectable const&, PointerRoutedEventArgs const& args) {
@@ -4475,16 +4485,12 @@ namespace winrt::Dora::implementation
             if (!p) return;
             const double card = p->Card.ActualWidth();
             const double x = args.GetCurrentPoint(p->Card).Position().X;
-            // The list keeps at least 600 px; the panel stays between 240 and 900 px.
-            const double widest = std::max(240.0, std::min(900.0, card - 600));
-            const double width = std::round(std::clamp(drag->start_width - (x - drag->start_x), 240.0, widest));
+            // The list keeps at least min_list_width; the panel stays between 240 and 900 px.
+            const double widest = std::max(min_details_width, std::min(max_details_width, card - min_list_width));
+            const double width = std::round(std::clamp(drag->start_width - (x - drag->start_x), min_details_width, widest));
             if (width == m_detailsWidth) return;
             m_detailsWidth = width;
-            for (auto& [pid, other] : m_panes)
-            {
-                other->DetailsPanel.Width(width);
-                UpdatePaneWidth(*other);
-            }
+            for (auto& [pid, other] : m_panes) UpdatePaneWidth(*other);
             SyncPreviews();
         });
         auto end = [this, drag, line](IInspectable const& sender, PointerRoutedEventArgs const& args) {
@@ -5826,6 +5832,12 @@ namespace winrt::Dora::implementation
             ToggleDetailsPanel();
         });
         HookDetailsGrip(pane);
+        pane.DetailsPreview.PointerWheelChanged([this, id = pane.id](IInspectable const&, PointerRoutedEventArgs const& args) {
+            auto* p = PaneById(id);
+            if (!p || !p->preview) return;
+            const auto props = args.GetCurrentPoint(nullptr).Properties();
+            if (p->preview->ForwardWheel(props.MouseWheelDelta(), props.IsHorizontalMouseWheel())) args.Handled(true);
+        });
         pane.ViewButton.Click([this](IInspectable const& sender, auto&&) {
             EnsureActivePane(sender);
             m_viewChipOpen = sender.as<Button>();
@@ -6283,8 +6295,10 @@ namespace winrt::Dora::implementation
     {
         const double card_width = pane.Card.ActualWidth();
         if (card_width <= 0) return;
-        if (const bool shown = m_detailsPanel && card_width >= 600 + m_detailsWidth; shown != pane.detailsShown) ApplyDetailsPanel();
-        const double width = card_width - (pane.detailsShown ? m_detailsWidth : 0); // what the list has
+        if (const bool shown = m_detailsPanel && card_width >= min_list_width + min_details_width; shown != pane.detailsShown) ApplyDetailsPanel();
+        const double panel = DetailsWidthFor(card_width);
+        if (pane.detailsShown && pane.DetailsPanel.Width() != panel) pane.DetailsPanel.Width(panel);
+        const double width = card_width - (pane.detailsShown ? panel : 0); // what the list has
         UpdateSearchWidth(pane);
         pane.TimingText.Visibility(width < 560 ? Visibility::Collapsed : Visibility::Visible); // free space: only with room to spare
         const bool narrow = width < 760;

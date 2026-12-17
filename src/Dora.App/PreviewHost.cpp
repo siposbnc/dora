@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "PreviewHost.h"
 
+#include <commctrl.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 
@@ -9,6 +10,7 @@
 #include <thread>
 
 #pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "comctl32.lib")
 
 using winrt::com_ptr;
 
@@ -21,6 +23,9 @@ namespace dora::app
 
         LRESULT CALLBACK host_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
         {
+            // A click in the preview activates it (so it can take the keyboard: arrows, Page Down).
+            // Refusing activation would hand it to whatever window is next, often another app.
+            if (message == WM_MOUSEACTIVATE) return MA_ACTIVATE;
             if (message == WM_ERASEBKGND)
             {
                 RECT client{};
@@ -230,8 +235,14 @@ namespace dora::app
     PreviewHost::PreviewHost(HWND parent, std::function<void(std::uint64_t, bool)> shown)
     {
         register_class();
-        m_window = ::CreateWindowExW(0, host_class, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0, parent, nullptr,
-                                     ::GetModuleHandleW(nullptr), nullptr);
+        // An owned popup, not a child window: WinUI takes all mouse input over its own window,
+        // child windows included, so a child preview could never be clicked or scrolled. The popup
+        // stays above Dora, follows it (FollowParent), and Dora's frame keeps its active look
+        // while the preview has the keyboard.
+        m_parent = parent;
+        m_window = ::CreateWindowExW(WS_EX_TOOLWINDOW, host_class, L"", WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, parent,
+                                     nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        ::SetWindowSubclass(parent, &PreviewHost::FollowParent, reinterpret_cast<UINT_PTR>(this), reinterpret_cast<DWORD_PTR>(this));
         m_worker = std::make_shared<Worker>();
         m_worker->window = m_window;
         m_worker->shown = std::move(shown);
@@ -242,6 +253,7 @@ namespace dora::app
     {
         m_worker->post({ Worker::Kind::Quit });
         // A handler stuck in a call keeps its thread; it is left behind rather than waited for.
+        ::RemoveWindowSubclass(m_parent, &PreviewHost::FollowParent, reinterpret_cast<UINT_PTR>(this));
         ::WaitForSingleObject(m_worker->finished, 1500);
         if (m_window) ::DestroyWindow(m_window);
     }
@@ -298,6 +310,21 @@ namespace dora::app
         if (resized && m_generation) m_worker->post({ Worker::Kind::Resize });
     }
 
+    bool PreviewHost::ForwardWheel(int delta, bool horizontal)
+    {
+        if (!m_generation || m_revealed != m_generation || m_hidden) return false;
+        POINT cursor{};
+        if (!::GetCursorPos(&cursor)) return false;
+        HWND target = ::WindowFromPoint(cursor);
+        if (!target || !::IsChild(m_window, target)) return false;
+        WPARAM keys = 0;
+        if (::GetKeyState(VK_CONTROL) < 0) keys |= MK_CONTROL;
+        if (::GetKeyState(VK_SHIFT) < 0) keys |= MK_SHIFT;
+        ::PostMessageW(target, horizontal ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
+                       MAKEWPARAM(keys, static_cast<WORD>(static_cast<short>(delta))), MAKELPARAM(cursor.x, cursor.y));
+        return true;
+    }
+
     void PreviewHost::SetHidden(bool hidden)
     {
         if (hidden == m_hidden) return;
@@ -317,9 +344,27 @@ namespace dora::app
     void PreviewHost::Place()
     {
         const bool visible = m_generation && m_revealed == m_generation && !m_hidden && m_bounds.right > m_bounds.left &&
-                             m_bounds.bottom > m_bounds.top;
-        // Above the XAML content (a sibling child window), at the preview block's place.
-        ::SetWindowPos(m_window, HWND_TOP, m_bounds.left, m_bounds.top, m_bounds.right - m_bounds.left, m_bounds.bottom - m_bounds.top,
-                       SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+                             m_bounds.bottom > m_bounds.top && !::IsIconic(m_parent);
+        // At the preview block's place on screen (bounds are in the parent's client pixels).
+        POINT origin{ m_bounds.left, m_bounds.top };
+        ::ClientToScreen(m_parent, &origin);
+        ::SetWindowPos(m_window, nullptr, origin.x, origin.y, m_bounds.right - m_bounds.left, m_bounds.bottom - m_bounds.top,
+                       SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    }
+
+    LRESULT CALLBACK PreviewHost::FollowParent(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR data)
+    {
+        // The window moved or was resized: the preview moves with it at once (the panel's own
+        // layout changes come through Move).
+        auto* self = reinterpret_cast<PreviewHost*>(data);
+        if (message == WM_WINDOWPOSCHANGED || message == WM_SIZE)
+        {
+            if (self->m_generation) self->Place();
+        }
+        else if (message == WM_NCACTIVATE && !wparam && reinterpret_cast<HWND>(lparam) == self->m_window)
+        {
+            return ::DefSubclassProc(window, message, TRUE, lparam); // focus went into the preview: still "active"
+        }
+        return ::DefSubclassProc(window, message, wparam, lparam);
     }
 }

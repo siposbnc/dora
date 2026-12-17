@@ -457,12 +457,16 @@
                         <!-- The preview block on top (taller while a file's live preview shows: DetailsPanel's
                              first row turns to *), the name and facts below, scrolling on their own. -->
                         <Grid x:Name="DetailsPanel" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Width="300" Visibility="Collapsed"
-                              Padding="4,4,20,12" RowSpacing="14">
+                              Padding="0,4,20,12" RowSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
-                            <Border x:Name="DetailsPreview" Height="176" CornerRadius="12" Background="{StaticResource DoraRaisedBrush}">
+                            <Border x:Name="DetailsPreview" Grid.Column="1" Height="176" CornerRadius="12" Background="{StaticResource DoraRaisedBrush}">
                                 <Grid>
                                     <FontIcon x:Name="DetailsGlyph" FontSize="64" Foreground="{StaticResource DoraMutedBrush}" />
                                     <Image x:Name="DetailsImage" Stretch="Uniform" Margin="10" />
@@ -478,7 +482,7 @@
                                     </Border>
                                 </Grid>
                             </Border>
-                            <ScrollViewer x:Name="DetailsInfo" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <ScrollViewer x:Name="DetailsInfo" Grid.Row="1" Grid.Column="1" VerticalScrollBarVisibility="Auto">
                                 <StackPanel Spacing="14">
                                     <StackPanel Spacing="2">
                                         <TextBlock x:Name="DetailsName" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="4"
@@ -493,10 +497,11 @@
                                     </Grid>
                                 </StackPanel>
                             </ScrollViewer>
-                            <!-- Drag to make the panel wider or narrower (MainWindow::HookDetailsGrip). -->
-                            <Border x:Name="DetailsGrip" Grid.RowSpan="2" Width="8" Margin="-10,0,0,0" HorizontalAlignment="Left"
+                            <!-- Drag to make the panel wider or narrower (MainWindow::HookDetailsGrip): the panel's
+                                 first 10 px column. -->
+                            <Border x:Name="DetailsGrip" Grid.RowSpan="2"
                                     Background="Transparent">
-                                <Border x:Name="DetailsGripLine" Width="2" CornerRadius="1" Margin="0,8,0,8" Opacity="0"
+                                <Border x:Name="DetailsGripLine" Width="2" CornerRadius="1" Margin="0,8,0,8" Opacity="0" HorizontalAlignment="Center"
                                         Background="{StaticResource DoraDividerBrush}" />
                             </Border>
                         </Grid>

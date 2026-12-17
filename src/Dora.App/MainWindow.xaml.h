@@ -475,6 +475,7 @@ namespace winrt::Dora::implementation
         bool m_detailsPanel = false;
         double m_detailsWidth = 300;      // the panel's width (dragged at its left edge; saved)
         void HookDetailsGrip(Pane& pane);
+        double DetailsWidthFor(double card_width) const; // the panel's width in a split this wide
         void StartLivePreview(Pane& pane, std::wstring const& path);
         void StopLivePreview(Pane& pane);
         void SetPreviewTall(Pane& pane, bool tall);

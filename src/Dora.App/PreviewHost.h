@@ -9,7 +9,7 @@
 namespace dora::app
 {
     // Shows a file with Windows' own preview handler (PDF, Word, Excel, fonts...), as Explorer's
-    // preview pane does, in a child window laid over the details panel's preview area.
+    // preview pane does, in a borderless popup laid over the details panel's preview area.
     //
     // Reliability: handlers are created out of process only (in Windows' prevhost.exe), so one
     // that crashes cannot take Dora down; and they are driven from a thread of their own, so one
@@ -35,12 +35,18 @@ namespace dora::app
         void Reveal(std::uint64_t generation); // after `shown` said ok: make it visible
         void Move(RECT bounds);                // follow the preview area
         void SetHidden(bool hidden);           // e.g. while a menu or dialog is over it
+        // The mouse wheel over the preview reaches Dora's own window (the handler's windows share
+        // its input), so Dora hands it on to the preview window under the pointer. False when
+        // the pointer is not over a shown preview.
+        bool ForwardWheel(int delta, bool horizontal);
         void Clear();                          // stop previewing
         bool Active() const { return m_generation != 0; }
 
     private:
         struct Worker;
         void Place();
+        static LRESULT CALLBACK FollowParent(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR id, DWORD_PTR data);
+        HWND m_parent = nullptr;
         HWND m_window = nullptr;
         std::shared_ptr<Worker> m_worker;
         std::uint64_t m_generation = 0; // the preview being shown or loaded (0: none)
