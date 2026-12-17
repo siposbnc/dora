@@ -4805,7 +4805,7 @@ namespace winrt::Dora::implementation
         panel.Children().Append(start);
         TextBox folder;
         folder.Text(m_startFolder);
-        folder.PlaceholderText(L"D:\\Projects");
+        folder.PlaceholderText(L"Folder path"); // no example paths in the app: they would be someone's own
         folder.IsEnabled(m_startMode == 3);
         folder.Margin(ThicknessHelper::FromLengths(28, 2, 0, 0));
         folder.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
