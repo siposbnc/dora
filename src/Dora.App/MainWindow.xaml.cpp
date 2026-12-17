@@ -703,7 +703,7 @@ namespace winrt::Dora::implementation
             bar.Height(2);
             bar.Width(150 * d.used);
             bar.HorizontalAlignment(HorizontalAlignment::Left);
-            bar.Fill(d.used > 0.9 ? app_resource<Media::Brush>(L"DoraWarnBrush") : accent);
+            bar.Fill(d.used > 0.9 ? app_resource<Media::Brush>(L"DoraDangerBrush") : accent); // nearly full
             track.Children().Append(bar);
             Grid::SetRow(track, 1);
             Grid::SetColumnSpan(track, 2);
@@ -713,7 +713,7 @@ namespace winrt::Dora::implementation
             content.Children().Append(track);
 
             auto button = make_quiet_button(content);
-            button.Height(48);
+            button.MinHeight(48); // grows with the text at larger scaling instead of clipping it
             button.Padding(ThicknessHelper::FromLengths(10, 6, 10, 6));
             button.HorizontalContentAlignment(HorizontalAlignment::Stretch);
             const std::wstring root = d.root;
@@ -5054,6 +5054,7 @@ namespace winrt::Dora::implementation
             { L"DoraTrackBrush", 0xFF2A2A30, 0xFFD9D9E0 },
             { L"DoraCloseHoverBrush", 0xFF2A2A31, 0xFFDEDEE4 },
             { L"DoraWarnBrush", 0xFFF2A65A, 0xFFB86614 },
+            { L"DoraDangerBrush", 0xFFF2685F, 0xFFC4312A },
             // Floating surfaces (menus, tooltips, suggestion lists) and dialogs; see App.xaml.
             { L"DoraOverlayBrush", 0xFF202025, 0xFFFFFFFF },
             { L"DoraOverlayBorderBrush", 0xFF33333B, 0xFFDCDCE3 },

@@ -49,6 +49,7 @@
             <SolidColorBrush x:Key="DoraTrackBrush" Color="#2A2A30" />
             <SolidColorBrush x:Key="DoraCloseHoverBrush" Color="#2A2A31" />
             <SolidColorBrush x:Key="DoraWarnBrush" Color="#F2A65A" />
+            <SolidColorBrush x:Key="DoraDangerBrush" Color="#F2685F" />
             <SolidColorBrush x:Key="DoraSmokeBrush" Color="#73000000" />
             <SolidColorBrush x:Key="DoraSplitOutlineBrush" Color="#739D8CFF" />
             <!-- Row checkmarks; each split overrides it (violet in the active one, grey elsewhere). -->

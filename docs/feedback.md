@@ -18,3 +18,9 @@
   - Done: in folders on this PC's own drives, each folder's size (everything inside, at any depth) fills the Size column as it is measured in the background, one folder at a time at low disk priority; the list does not move meanwhile. Leaving the folder stops it. Sorting by size puts folders in order once all are measured; selecting folders adds their size to the footer and the details panel (Size, and "Contains: 1 folder, 300 files"). Links/junctions are not followed; cloud-only folders are not opened (that would download them); network places are skipped. Results are kept 2 minutes, so coming back is instant. Settings > Show > Folder sizes turns it off. Design system: FileRow.
   - Known limit: a change deep inside a sub-folder is not noticed until the size is older than 2 minutes and the folder is opened again.
 
+### Sidebar drives (2026-12-17)
+- Drive labels clip.
+  - Fixed: drive rows had a fixed 48 px height, too little for the two lines at larger display scaling; they now grow with their text (at least 48 px).
+- Near-full drives should be red, not yellow.
+  - Done: a new `danger` colour (design system token) for drives over 90% full.
+
