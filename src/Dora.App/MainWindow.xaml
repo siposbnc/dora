@@ -33,10 +33,10 @@
                             BorderBrush="{StaticResource DoraOutlineBrush}" IsHitTestVisible="False"
                             Opacity="{x:Bind CursorOpacity, Mode=OneWay}" />
                     <!-- Glyph until the thumbnail (or the file's own icon, from Dora.ShellHost) arrives. -->
-                    <Viewbox Margin="10" Visibility="{x:Bind ShowTileGlyph, Mode=OneWay}">
+                    <Viewbox Margin="10" Visibility="{x:Bind ShowTileGlyph, Mode=OneWay}" Opacity="{x:Bind ItemOpacity, Mode=OneWay}">
                         <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" Foreground="{x:Bind IconBrush}" />
                     </Viewbox>
-                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" />
+                    <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="Uniform" Opacity="{x:Bind ItemOpacity, Mode=OneWay}" />
                     <Button Style="{StaticResource DoraRowCheck}" Click="OnRowCheckClick" HorizontalAlignment="Left"
                             VerticalAlignment="Top" Margin="-4,-6,0,0"
                             Opacity="{x:Bind CheckOpacity, Mode=OneWay}" IsHitTestVisible="{x:Bind ShowCheck, Mode=OneWay}" Visibility="{x:Bind ShowCheck, Mode=OneWay}"
@@ -48,7 +48,7 @@
                             <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                         </Border>
                     </Button>
-                    <TextBlock Grid.Row="1" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2"
+                    <TextBlock x:Name="NameText" Grid.Row="1" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" MaxLines="2" Opacity="{x:Bind TextOpacity, Mode=OneWay}"
                                TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraTextBrush}">
                         <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
                     </TextBlock>
@@ -99,12 +99,12 @@
                                 <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                             </Border>
                         </Button>
-                        <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
+                        <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center" Opacity="{x:Bind ItemOpacity, Mode=OneWay}">
                             <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="16" Foreground="{x:Bind IconBrush}"
                                       Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
                             <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
                         </Grid>
-                        <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                        <TextBlock x:Name="NameText" Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="{x:Bind TextOpacity, Mode=OneWay}"
                                    Foreground="{StaticResource DoraTextBrush}">
                             <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind SyncGlyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Foreground="{StaticResource DoraFaintBrush}" /><Run Text="{x:Bind Location}" Foreground="{StaticResource DoraFaintBrush}" FontSize="12" />
                         </TextBlock>
@@ -154,12 +154,12 @@
                             <FontIcon Glyph="&#xE73E;" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DoraSurfaceBrush}" />
                         </Border>
                     </Button>
-                    <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center">
+                    <Grid Grid.Column="1" Width="16" Height="16" VerticalAlignment="Center" Opacity="{x:Bind ItemOpacity, Mode=OneWay}">
                         <FontIcon Glyph="{x:Bind Glyph, Mode=OneWay}" FontSize="16" Foreground="{x:Bind IconBrush}"
                                   Visibility="{x:Bind ShowGlyph, Mode=OneWay}" />
                         <Image Source="{x:Bind Icon, Mode=OneWay}" Width="16" Height="16" />
                     </Grid>
-                    <TextBlock Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                    <TextBlock x:Name="NameText" Grid.Column="2" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="{x:Bind TextOpacity, Mode=OneWay}"
                                Foreground="{StaticResource DoraTextBrush}">
                         <Run Text="{x:Bind Stem}" /><Run Text="{x:Bind Extension}" Foreground="{StaticResource DoraFaintBrush}" />
                     </TextBlock>
@@ -196,6 +196,11 @@
                             <StaticResource x:Key="TabViewButtonBackgroundPointerOver" ResourceKey="DoraActiveBrush" />
                             <StaticResource x:Key="TabViewButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
                         </TabView.Resources>
+                        <!-- Moves the first tab past the card's rounded corner, so the selected tab's bottom
+                             sits on the card's straight top edge (design system: Tabs). -->
+                        <TabView.TabStripHeader>
+                            <Border Width="14" />
+                        </TabView.TabStripHeader>
                         <TabView.TabStripFooter>
                             <Grid x:Name="DragRegion" Background="Transparent" MinWidth="80" />
                         </TabView.TabStripFooter>
@@ -209,6 +214,11 @@
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
+                        <!-- The list, and the details panel at its right (when on). -->
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <Grid.Resources>
                             <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraPressedBrush" />
                             <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraPressedStrongBrush" />
@@ -218,7 +228,7 @@
                         </Grid.Resources>
 
                         <!-- Header: back/forward, path as heading, search, + and ... -->
-                        <Grid x:Name="HeaderRow" Grid.Row="0" Padding="24,20,24,12" ColumnSpacing="16">
+                        <Grid x:Name="HeaderRow" Grid.Row="0" Grid.ColumnSpan="2" Padding="24,20,24,12" ColumnSpacing="16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -407,8 +417,22 @@
                             <Rectangle x:Name="DropHighlight" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="9" RadiusY="9" StrokeThickness="1.5"
                                        Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillBrush}" />
                             <!-- Inline rename: placed over the row being renamed. -->
-                            <TextBox x:Name="RenameBox" Visibility="Collapsed" Height="30" MinHeight="0" Padding="8,4" FontSize="14"
-                                     IsHitTestVisible="True" />
+                            <!-- Inline rename: laid exactly over the row's own name, which hides meanwhile, so
+                                 the name itself becomes editable (no box: only the caret and the selection show). -->
+                            <TextBox x:Name="RenameBox" Visibility="Collapsed" MinHeight="0" MinWidth="0" Padding="0" BorderThickness="0"
+                                     FontSize="14" Background="Transparent" UseSystemFocusVisuals="False" IsHitTestVisible="True"
+                                     IsSpellCheckEnabled="False" IsTextPredictionEnabled="False">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                    <Thickness x:Key="TextControlBorderThemeThickness">0</Thickness>
+                                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                                </TextBox.Resources>
+                            </TextBox>
                             <Rectangle x:Name="Marquee" Visibility="Collapsed" IsHitTestVisible="False" RadiusX="4" RadiusY="4" StrokeThickness="1"
                                        Stroke="{StaticResource DoraAccentBrush}" Fill="{StaticResource DoraAccentFillStrongBrush}" />
                         </Canvas>
@@ -429,12 +453,47 @@
                                    VerticalAlignment="Center" Foreground="{StaticResource DoraMutedBrush}" TextWrapping="Wrap"
                                    MaxWidth="420" TextAlignment="Center" />
 
+                        <!-- Details panel: the selection's preview, name and facts (design system: DetailsPanel). -->
+                        <ScrollViewer x:Name="DetailsPanel" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Width="300" Visibility="Collapsed"
+                                      Padding="4,4,20,12" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="14">
+                                <Border Height="176" CornerRadius="12" Background="{StaticResource DoraRaisedBrush}">
+                                    <Grid>
+                                        <FontIcon x:Name="DetailsGlyph" FontSize="64" Foreground="{StaticResource DoraMutedBrush}" />
+                                        <Image x:Name="DetailsImage" Stretch="Uniform" Margin="10" />
+                                        <ScrollViewer x:Name="DetailsTextScroll" Visibility="Collapsed" Padding="12,10,12,10"
+                                                      HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Auto">
+                                            <TextBlock x:Name="DetailsText" FontFamily="Consolas" FontSize="12" LineHeight="16"
+                                                       Foreground="{StaticResource DoraMutedBrush}" IsTextSelectionEnabled="True" />
+                                        </ScrollViewer>
+                                        <Border x:Name="DetailsCount" Visibility="Collapsed" MinWidth="24" Height="22" Padding="7,0" CornerRadius="11"
+                                                Background="{StaticResource DoraAccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0">
+                                            <TextBlock x:Name="DetailsCountText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource DoraOnAccentBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <StackPanel Spacing="2">
+                                    <TextBlock x:Name="DetailsName" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="4"
+                                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource DoraTextBrush}" IsTextSelectionEnabled="True" />
+                                    <TextBlock x:Name="DetailsType" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource DoraFaintBrush}" />
+                                </StackPanel>
+                                <Grid x:Name="DetailsFacts" ColumnSpacing="16" RowSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
+
                         <!-- Footer: counts, selection, free space, the view chip (design system: ViewControl) -->
-                        <Grid Grid.Row="3" Padding="30,6,16,8" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
+                        <Grid Grid.Row="3" Grid.ColumnSpan="2" Padding="30,6,16,8" ColumnSpacing="16" Background="{StaticResource DoraSurfaceBrush}"
                               CornerRadius="0,0,14,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
@@ -442,7 +501,18 @@
                             <TextBlock x:Name="SelectionText" Grid.Column="1" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource DoraTextBrush}" />
                             <TextBlock x:Name="TimingText" Grid.Column="2" FontSize="12" VerticalAlignment="Center" Foreground="{StaticResource DoraFaintBrush}"
                                        TextTrimming="CharacterEllipsis" />
-                            <Button x:Name="ViewButton" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Height="28" Padding="8,0"
+                            <!-- Details panel on/off (design system: DetailsPanel). -->
+                            <Button x:Name="DetailsToggle" Grid.Column="3" Style="{StaticResource DoraQuietButton}" Width="28" Height="28" Padding="0"
+                                    CornerRadius="7" HorizontalContentAlignment="Center" Margin="0,0,-12,0"
+                                    AutomationProperties.Name="Details panel">
+                                <Button.Resources>
+                                    <StaticResource x:Key="ButtonForegroundPointerOver" ResourceKey="DoraMutedBrush" />
+                                    <StaticResource x:Key="ButtonForegroundPressed" ResourceKey="DoraMutedBrush" />
+                                </Button.Resources>
+                                <Path x:Name="DetailsToggleIcon" Width="16" Height="16" Stroke="{StaticResource DoraMutedBrush}" StrokeThickness="1.4"
+                                      StrokeLineJoin="Round" Data="M3.5,2.5 H12.5 A2,2 0 0 1 14.5,4.5 V11.5 A2,2 0 0 1 12.5,13.5 H3.5 A2,2 0 0 1 1.5,11.5 V4.5 A2,2 0 0 1 3.5,2.5 Z M10,2.5 V13.5" />
+                            </Button>
+                            <Button x:Name="ViewButton" Grid.Column="4" Style="{StaticResource DoraQuietButton}" Height="28" Padding="8,0"
                                     CornerRadius="7" AutomationProperties.Name="View and zoom">
                                 <!-- The icon is drawn with paths, so the label keeps the same colour as it on hover;
                                      while the panel is open both turn accent (UpdateViewControls). -->
@@ -472,7 +542,7 @@
 
                         <!-- While a tab is dragged over this split: the half it would become (or the
                              whole card: the tab moves into this split). -->
-                        <Border x:Name="SplitZone" Grid.RowSpan="4" Visibility="Collapsed" IsHitTestVisible="False" Margin="8"
+                        <Border x:Name="SplitZone" Grid.RowSpan="4" Grid.ColumnSpan="2" Visibility="Collapsed" IsHitTestVisible="False" Margin="8"
                                 CornerRadius="12" BorderThickness="1.5" BorderBrush="{StaticResource DoraAccentBrush}"
                                 Background="{StaticResource DoraAccentFillStrongBrush}">
                             <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="10,5,10,6" CornerRadius="7"
@@ -525,17 +595,29 @@
             <StackPanel Spacing="2">
                 <StackPanel x:Name="PlacesPanel" Spacing="2" />
                 <!-- Pinned folders: drop a folder on the header (or the hint) to pin it. -->
-                <Grid x:Name="PinDropZone" Margin="0,20,0,0" Padding="10,4,0,6" CornerRadius="6" Background="Transparent"
-                      AllowDrop="True" DragOver="OnPinDragOver" DragLeave="OnPinDragLeave" Drop="OnPinDrop">
+                <!-- Section labels fold their section (design system: Sidebar). -->
+                <Grid x:Name="PinDropZone" Margin="0,20,0,0" Padding="10,5,0,6" CornerRadius="7" Background="Transparent"
+                      AllowDrop="True" DragOver="OnPinDragOver" DragLeave="OnPinDragLeave" Drop="OnPinDrop"
+                      Tapped="OnPinnedHeaderTapped" PointerEntered="OnSectionPointerEntered" PointerExited="OnSectionPointerExited"
+                      ToolTipService.ToolTip="Fold or unfold">
                     <StackPanel Spacing="4">
-                        <TextBlock Text="PINNED" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="PINNED" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
+                            <FontIcon x:Name="PinnedChevron" Glyph="&#xE70D;" FontSize="8" Foreground="{StaticResource DoraFaintBrush}" />
+                        </StackPanel>
                         <TextBlock x:Name="PinHint" Text="Drag a folder here to pin it" FontSize="12" TextWrapping="Wrap"
                                    Foreground="{StaticResource DoraFaintBrush}" Opacity="0.7" />
                     </StackPanel>
                 </Grid>
                 <StackPanel x:Name="PinnedPanel" Spacing="2" />
-                <TextBlock Text="DRIVES" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}"
-                           Margin="10,20,0,8" />
+                <Grid x:Name="DrivesHeader" Margin="0,20,0,4" Padding="10,5,0,6" CornerRadius="7" Background="Transparent"
+                      Tapped="OnDrivesHeaderTapped" PointerEntered="OnSectionPointerEntered" PointerExited="OnSectionPointerExited"
+                      ToolTipService.ToolTip="Fold or unfold">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="DRIVES" FontSize="11" CharacterSpacing="60" Foreground="{StaticResource DoraFaintBrush}" />
+                        <FontIcon x:Name="DrivesChevron" Glyph="&#xE70D;" FontSize="8" Foreground="{StaticResource DoraFaintBrush}" />
+                    </StackPanel>
+                </Grid>
                 <StackPanel x:Name="DrivesPanel" Spacing="2" />
                 <StackPanel x:Name="SystemPanel" Spacing="2" Margin="0,16,0,0" />
             </StackPanel>
@@ -569,6 +651,8 @@
                         <MenuFlyoutItem Text="Size" Click="OnSortMenuClick" Tag="2" />
                         <MenuFlyoutItem Text="Date created" Click="OnSortMenuClick" Tag="4" />
                     </MenuFlyoutSubItem>
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="DetailsPanelItem" Text="Details panel" KeyboardAcceleratorTextOverride="Alt+Shift+P" Click="OnDetailsPanelClick" />
                     <MenuFlyoutSeparator />
                     <ToggleMenuFlyoutItem x:Name="ShowHiddenItem" Text="Show hidden files" Click="OnViewOptionClick" />
                     <ToggleMenuFlyoutItem x:Name="ShowSystemItem" Text="Show protected system files" Click="OnViewOptionClick" />
@@ -615,7 +699,7 @@
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid Grid.ColumnSpan="2" Padding="10,2,4,10">
@@ -653,8 +737,9 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-                        <!-- Stops, bottom to top: Details, Columns, then the icon sizes. -->
-                        <Slider x:Name="ViewSlider" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Height="150" Minimum="0" Maximum="9"
+                        <!-- Stops, bottom to top: Details, Columns, then the icon sizes. As tall as the three
+                             modes beside it (3 x 32 + 2 x 2), so the panel has no empty space. -->
+                        <Slider x:Name="ViewSlider" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Height="100" VerticalAlignment="Top" Minimum="0" Maximum="9"
                                 StepFrequency="1" SnapsTo="StepValues" TickFrequency="1" TickPlacement="None" IsThumbToolTipEnabled="False"
                                 HorizontalAlignment="Center" ValueChanged="OnViewSliderChanged" AutomationProperties.Name="Size"
                                 FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0">

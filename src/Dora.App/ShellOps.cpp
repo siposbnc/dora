@@ -142,10 +142,10 @@ namespace dora::app::shell
         return ok;
     }
 
-    void CopyToClipboard(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool cut)
+    std::function<bool()> CopyToClipboard(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool cut)
     {
         auto data = ui_object<IDataObject>(owner, folder, names);
-        if (!data) return;
+        if (!data) return {};
         // Tells the pasting app (Dora, Explorer...) whether to copy or move.
         FORMATETC format{ static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT)), nullptr,
                           DVASPECT_CONTENT, -1, TYMED_HGLOBAL };
@@ -158,7 +158,8 @@ namespace dora::app::shell
             ::GlobalUnlock(medium.hGlobal);
             if (FAILED(data->SetData(&format, &medium, TRUE))) ::GlobalFree(medium.hGlobal);
         }
-        ::OleSetClipboard(data.get());
+        if (FAILED(::OleSetClipboard(data.get()))) return {};
+        return [data]() { return ::OleIsCurrentClipboard(data.get()) == S_OK; };
     }
 
     long DragItems(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, unsigned long* effect_out)

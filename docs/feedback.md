@@ -1,5 +1,30 @@
 ## To be reviewed
 
+### Selection, view panel, rename, cut, first tab again (2026-12-17, fourth round)
+- Random items get muted as if they were hidden.
+  - Fixed: holding a row to drag it makes it see-through (60%), and some paths (a drag that never started, a new press, the list refreshing mid-drag) left that container see-through. List containers are reused for other items, so random rows looked dimmed. Now only the row being dragged is see-through, and every reused container starts at full opacity.
+- Clicking empty space should clear the selection.
+  - Done: a plain click on empty space (no drag; not with Ctrl or Shift) selects nothing.
+- The view panel should only be as tall as it needs.
+  - Done: the slider is as tall as the three modes beside it.
+- Renaming (and new files/folders) should happen in the name itself, not in a separate field.
+  - Done: the edit box is laid exactly over the row's own name (same font and place, in every view), which hides meanwhile; no border, fill or clear button.
+  - Icons: the text is centred like the name. The box is as wide as the text, centred on the tile, and stays centred while typing (a text box does not centre its own text here).
+- Ctrl+X/C/V should work on the active folder, and cut files should look cut.
+  - Done: the keys work wherever the keyboard is in the window (not while typing in a field). Cut items are dimmed (40%) until pasted or the clipboard holds something else.
+- Keep the rounded corner; the first tab's bottom must still touch the card.
+  - Done: the square corner is gone; the tab strip starts 14 px further in, so the first tab sits on the card's straight edge.
+
+### Sidebar, hidden files, first tab, details panel (2026-12-17, third round)
+- Pinned and Drives sections should be collapsible.
+  - Done: click the PINNED or DRIVES label (chevron after it) to fold or unfold; remembered. Design system: Sidebar.
+- Hidden files/folders (when shown) should be muted.
+  - Done: icon and name at 55% in every view (design system: FileRow).
+- First tab's bottom-left still leaves a 1-2 px gap because of the card's rounded corner.
+  - Done: while the first tab is selected, the card's top-left corner is square.
+- Details panel: selecting a file shows its details in a right-side panel; text files get a preview.
+  - Done (its own toggle, as you chose): Alt+Shift+P, ... > Details panel, or the panel button left of the view chip; remembered. Preview: text files show their first lines (up to 200, 16 KB), other files a thumbnail or their large icon, folders the folder glyph. Facts: type, size, modified, created, attributes, and the sub-folder for search results. Several selected: count, total size. Nothing selected: the folder (contents, free space, location). Hidden below 900 px of card width. Cloud-only/offline files are not read. Design system: DetailsPanel.
+
 ### Views, tabs and folder icons (2026-12-17, second round)
 - The selection checkbox flashes for a moment whenever items are re-rendered (zooming).
   - Done: the check is collapsed on rows that are not in a multi-selection, so new rows have nothing to fade out. Checked with frames 30-180 ms after a zoom step: no checks. It still fades in when picked; it now disappears at once when dropped.

@@ -12,6 +12,7 @@
 #include "dora/core/search.h"
 #include "Places.h"
 #include "Diagnostics.h"
+#include "ThumbnailHost.h"
 
 #include <winternl.h>
 #include <cfapi.h>
@@ -505,7 +506,7 @@ namespace winrt::Dora::implementation
     {
         auto panel = PinnedPanel().Children();
         panel.Clear();
-        PinHint().Visibility(m_pins.empty() ? Visibility::Visible : Visibility::Collapsed);
+        ApplySidebarFolds(); // the hint only shows with no pins, in an unfolded section
         for (auto const& path : m_pins)
         {
             auto button = MakeSidebarButton(L"\uE718", leaf_name(path));
@@ -598,7 +599,7 @@ namespace winrt::Dora::implementation
     {
         PinDropZone().Background(Media::SolidColorBrush{ Microsoft::UI::Colors::Transparent() });
         PinHint().Text(L"Drag a folder here to pin it");
-        PinHint().Visibility(m_pins.empty() ? Visibility::Visible : Visibility::Collapsed);
+        ApplySidebarFolds(); // the hint only shows with no pins, in an unfolded section
     }
 
     fire_and_forget MainWindow::OnPinDrop(IInspectable const& sender, DragEventArgs const& args)
@@ -1764,6 +1765,7 @@ namespace winrt::Dora::implementation
         if (selected) selection = group_digits(selected) + L" selected";
         if (selected_files) selection += L" · " + core::format_size(bytes);
         SelectionText().Text(selection);
+        ScheduleDetails(P()); // the details panel follows the selection
     }
 
     void MainWindow::ShowMessage(std::wstring const& text)
@@ -2317,6 +2319,7 @@ namespace winrt::Dora::implementation
         if (auto tab = TabFor(Tabs().SelectedItem())) ActivateTab(tab);
     }
 
+
     void MainWindow::OnTabItemsChanged(TabView const&, Windows::Foundation::Collections::IVectorChangedEventArgs const&)
     {
         SaveSession(); // order changed (drag to reorder), or a tab was added/removed
@@ -2634,7 +2637,45 @@ namespace winrt::Dora::implementation
     void MainWindow::CopySelection(bool cut)
     {
         if (InPlace()) return;
-        if (auto names = SelectedNames(); !names.empty()) app::shell::CopyToClipboard(m_hwnd, m_active->path, names, cut);
+        auto names = SelectedNames();
+        if (names.empty()) return;
+        auto still_there = app::shell::CopyToClipboard(m_hwnd, m_active->path, names, cut);
+        // Cut items stay dimmed until they are pasted or the clipboard holds something else.
+        std::shared_ptr<std::unordered_set<std::wstring>> paths;
+        if (cut && still_there)
+        {
+            paths = std::make_shared<std::unordered_set<std::wstring>>();
+            for (auto const& name : names)
+            {
+                auto full = join(m_active->path, name);
+                for (auto& ch : full) ch = static_cast<wchar_t>(::towlower(ch));
+                paths->insert(std::move(full));
+            }
+        }
+        SetCutItems(std::move(paths), cut ? std::move(still_there) : std::function<bool()>{});
+    }
+
+    void MainWindow::SetCutItems(std::shared_ptr<const std::unordered_set<std::wstring>> paths, std::function<bool()> still_there)
+    {
+        m_cutPaths = std::move(paths);
+        m_cutStillThere = std::move(still_there);
+        for (auto& [id, pane] : m_panes) pane->source->SetCutPaths(m_cutPaths);
+        if (!m_cutPaths)
+        {
+            if (m_cutTimer) m_cutTimer.Stop();
+            return;
+        }
+        if (!m_cutTimer)
+        {
+            m_cutTimer = m_dispatcher.CreateTimer();
+            m_cutTimer.Interval(std::chrono::milliseconds(500));
+            m_cutTimer.Tick([weak = get_weak()](auto&&, auto&&) {
+                auto self = weak.get();
+                if (!self || !self->m_cutPaths) return;
+                if (!self->m_cutStillThere || !self->m_cutStillThere()) self->SetCutItems(nullptr, {}); // pasted, or replaced
+            });
+        }
+        m_cutTimer.Start();
     }
 
     void MainWindow::PasteHere()
@@ -2800,6 +2841,7 @@ namespace winrt::Dora::implementation
         m_pressPoint = point;
 
         // Pressed on a row? Holding still for a moment picks it up for a file drag.
+        UnliftRow();
         m_pressIndex = -1;
         m_dragArmed = false;
         for (auto node = args.OriginalSource().try_as<DependencyObject>(); node && node != List();
@@ -2905,6 +2947,12 @@ namespace winrt::Dora::implementation
     {
         if (m_marqueeArmed && m_pressIndex < 0)
         {
+            // A plain click on empty space (no drag): nothing selected, like Explorer.
+            if (!m_marqueeActive && ::GetKeyState(VK_CONTROL) >= 0 && ::GetKeyState(VK_SHIFT) >= 0)
+            {
+                const auto count = static_cast<std::uint32_t>(m_source->Size());
+                if (count > 0) List().DeselectRange(Microsoft::UI::Xaml::Data::ItemIndexRange{ 0, count });
+            }
             // Empty space (or a drag selection): keys (type-ahead, F2, arrows) should go to the
             // list. The list hands focus to its inner scroller, which ignores them, so focus a row
             // once the list is done with the click, without the keyboard outline until a key is used.
@@ -3037,10 +3085,25 @@ namespace winrt::Dora::implementation
         return index < static_cast<std::int32_t>(m_source->Size()) ? index : -1;
     }
 
+    void MainWindow::UnliftRow()
+    {
+        // The lifted row back to full opacity, and any other realized row too: list containers
+        // are reused for other items, and one left at 60% made random items look hidden.
+        m_liftedIndex = -1;
+        for (auto& [id, pane] : m_panes)
+        {
+            if (auto panel = pane->FileList.ItemsPanelRoot())
+                for (auto const& child : panel.Children()) child.Opacity(1.0);
+        }
+    }
+
     void MainWindow::SetPressedRowLifted(bool lifted)
     {
         if (m_pressIndex < 0) return;
-        if (auto container = List().ContainerFromIndex(m_pressIndex).try_as<UIElement>()) container.Opacity(lifted ? 0.6 : 1.0);
+        if (!lifted && m_liftedIndex < 0) return;
+        const auto index = lifted ? m_pressIndex : m_liftedIndex;
+        m_liftedIndex = lifted ? m_pressIndex : -1;
+        if (auto container = List().ContainerFromIndex(index).try_as<UIElement>()) container.Opacity(lifted ? 0.6 : 1.0);
     }
 
     void MainWindow::UpdateFocusVisual()
@@ -3353,6 +3416,7 @@ namespace winrt::Dora::implementation
         if (m_dragKeyTimer) m_dragKeyTimer.Stop();
         HideDropHighlight();
         if (auto row = source.try_as<UIElement>()) row.Opacity(1.0);
+        UnliftRow();
         m_dragItems.clear();
         m_dragImage = nullptr;
         m_dragImageCopy = nullptr;
@@ -3511,7 +3575,11 @@ namespace winrt::Dora::implementation
         m_marqueeArmed = false;
         m_marqueeActive = false;
         m_dragArmed = false;
-        if (index < 0 || !m_dragPrep || !m_pressPoint) return;
+        if (index < 0 || !m_dragPrep || !m_pressPoint)
+        {
+            UnliftRow(); // no drag after all
+            return;
+        }
         if (!IsSelected(index)) List().SelectedIndex(index);
         List().ReleasePointerCaptures();
         UIElement source = List();
@@ -3847,6 +3915,9 @@ namespace winrt::Dora::implementation
                 m_iconZoom = old == 1 ? 75 : old == 2 ? 100 : 150;
             }
             m_startMode = std::clamp(read_int(L"startMode", 0), 0, 3);
+            m_pinnedFolded = read(L"pinnedFolded", false);
+            m_detailsPanel = read(L"detailsPanel", false);
+            m_drivesFolded = read(L"drivesFolded", false);
             if (auto v = values.TryLookup(L"startFolder")) m_startFolder = std::wstring{ unbox_value<hstring>(v) };
         }
         catch (...)
@@ -3856,6 +3927,389 @@ namespace winrt::Dora::implementation
         ShowSystemItem().IsChecked(m_showSystem);
         ShowExtensionsItem().IsChecked(m_showExtensions);
         for (auto& [id, pane] : m_panes) pane->source->SetShowExtensions(m_showExtensions); // (splits made later set it themselves)
+    }
+
+    // ---- details panel (design system: DetailsPanel) ------------------------------------------------
+
+    namespace
+    {
+        bool is_text_file(std::wstring_view name)
+        {
+            static constexpr std::wstring_view text_types[]{
+                L".txt", L".md", L".markdown", L".log", L".ini", L".cfg", L".conf", L".json", L".jsonc", L".xml", L".xaml",
+                L".yml", L".yaml", L".toml", L".csv", L".tsv", L".c", L".cc", L".cpp", L".cxx", L".h", L".hpp", L".hxx",
+                L".cs", L".js", L".mjs", L".ts", L".tsx", L".jsx", L".py", L".rs", L".go", L".java", L".kt", L".swift",
+                L".rb", L".php", L".lua", L".ps1", L".psm1", L".psd1", L".bat", L".cmd", L".sh", L".css", L".scss", L".less",
+                L".html", L".htm", L".svg", L".sql", L".idl", L".sln", L".vcxproj", L".csproj", L".props", L".targets",
+                L".gitignore", L".gitattributes", L".editorconfig", L".manifest", L".appxmanifest", L".reg", L".nfo",
+                L".srt", L".vtt", L".tex", L".rst", L".cmake", L".gradle", L".properties", L".env" };
+            const auto ext = core::extension_of(name);
+            std::wstring_view probe = ext.empty() ? name : ext; // ".gitignore" has no stem
+            if (ext.empty() && !name.starts_with(L".")) return false;
+            return std::any_of(std::begin(text_types), std::end(text_types), [&](std::wstring_view t) {
+                return ::CompareStringOrdinal(t.data(), static_cast<int>(t.size()), probe.data(), static_cast<int>(probe.size()), TRUE) == CSTR_EQUAL;
+            });
+        }
+
+        // The first lines of a text file, or nothing when it does not look like text.
+        std::optional<std::wstring> read_text_preview(std::wstring const& path)
+        {
+            constexpr DWORD max_bytes = 16 * 1024;
+            HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                        OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+            std::string bytes(max_bytes, '\0');
+            DWORD got = 0;
+            const BOOL read = ::ReadFile(file, bytes.data(), max_bytes, &got, nullptr);
+            ::CloseHandle(file);
+            if (!read) return std::nullopt;
+            bytes.resize(got);
+            std::wstring text;
+            if (got >= 2 && static_cast<unsigned char>(bytes[0]) == 0xFF && static_cast<unsigned char>(bytes[1]) == 0xFE)
+            {
+                text.assign(reinterpret_cast<wchar_t const*>(bytes.data() + 2), (got - 2) / 2);
+            }
+            else
+            {
+                std::size_t start = 0;
+                if (got >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0) start = 3;
+                if (bytes.find('\0', start) != std::string::npos) return std::nullopt; // binary
+                // A cut-off UTF-8 sequence at the end: drop the partial character.
+                std::size_t end = bytes.size();
+                while (end > start && end > bytes.size() - 4 && (static_cast<unsigned char>(bytes[end - 1]) & 0xC0) == 0x80) --end;
+                if (end > start && (static_cast<unsigned char>(bytes[end - 1]) & 0xC0) == 0xC0) --end;
+                const char* data = bytes.data() + start;
+                const int length = static_cast<int>(end - start);
+                UINT code_page = CP_UTF8;
+                int chars = ::MultiByteToWideChar(code_page, MB_ERR_INVALID_CHARS, data, length, nullptr, 0);
+                if (chars == 0 && length > 0)
+                {
+                    code_page = CP_ACP; // not UTF-8: the system's code page
+                    chars = ::MultiByteToWideChar(code_page, 0, data, length, nullptr, 0);
+                }
+                text.resize(static_cast<std::size_t>(chars));
+                if (chars > 0) ::MultiByteToWideChar(code_page, code_page == CP_UTF8 ? MB_ERR_INVALID_CHARS : 0, data, length, text.data(), chars);
+            }
+            // Tabs as four spaces, no carriage returns, at most 200 lines.
+            std::wstring out;
+            out.reserve(text.size());
+            int lines = 0;
+            for (wchar_t ch : text)
+            {
+                if (ch == L'\r') continue;
+                if (ch == L'\t') { out += L"    "; continue; }
+                if (ch == L'\n' && ++lines >= 200) break;
+                out += ch;
+            }
+            return out;
+        }
+
+        std::wstring attribute_words(std::uint32_t attributes)
+        {
+            struct Word { std::uint32_t bit; wchar_t const* text; };
+            static constexpr Word words[]{ { 0x1, L"Read-only" }, { 0x2, L"Hidden" }, { 0x4, L"System" }, { 0x20, L"Archive" },
+                                           { 0x800, L"Compressed" }, { 0x4000, L"Encrypted" }, { 0x400, L"Link" }, { 0x1000, L"Offline" } };
+            std::wstring out;
+            for (auto const& w : words)
+            {
+                if (!(attributes & w.bit)) continue;
+                if (!out.empty()) out += L", ";
+                out += w.text;
+            }
+            return out.empty() ? std::wstring{ L"None" } : out;
+        }
+
+        std::wstring type_name_of(core::FileEntry const& entry)
+        {
+            if (entry.is_directory()) return L"Folder";
+            SHFILEINFOW info{};
+            const std::wstring probe = L"x" + std::wstring{ core::extension_of(entry.name) };
+            if (::SHGetFileInfoW(probe.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES))
+                return info.szTypeName;
+            return L"File";
+        }
+    }
+
+    void MainWindow::OnDetailsPanelClick(IInspectable const&, RoutedEventArgs const&)
+    {
+        ToggleDetailsPanel();
+    }
+
+    void MainWindow::ToggleDetailsPanel()
+    {
+        m_detailsPanel = !m_detailsPanel;
+        SaveSettings();
+        ApplyDetailsPanel();
+    }
+
+    void MainWindow::ApplyDetailsPanel()
+    {
+        DetailsPanelItem().IsChecked(m_detailsPanel);
+        for (auto& [id, pane] : m_panes)
+        {
+            auto& p = *pane;
+            // Only where there is room for it next to the list.
+            const double width = p.Card.ActualWidth();
+            p.detailsShown = m_detailsPanel && (width <= 0 || width >= 900);
+            p.DetailsPanel.Visibility(p.detailsShown ? Visibility::Visible : Visibility::Collapsed);
+            p.DetailsToggle.Background(dora_brush(m_detailsPanel ? L"DoraAccentFillBrush" : L"DoraClearBrush"));
+            p.DetailsToggleIcon.Stroke(dora_brush(m_detailsPanel ? L"DoraAccentBrush" : L"DoraMutedBrush"));
+            const auto keys = KeysText(L"view.detailsPanel");
+            ToolTipService::SetToolTip(p.DetailsToggle, box_value(keys.empty() ? std::wstring{ L"Details panel" } : L"Details panel (" + keys + L")"));
+            if (p.detailsShown) ScheduleDetails(p);
+            UpdatePaneWidth(p); // the list is narrower (or wider) now: columns, search box
+        }
+    }
+
+    void MainWindow::ScheduleDetails(Pane& pane)
+    {
+        if (!pane.detailsShown || pane.detailsPending) return;
+        pane.detailsPending = true;
+        // Once per burst of selection changes (a drag selection changes it many times).
+        m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), id = pane.id]() {
+            auto self = weak.get();
+            if (!self) return;
+            auto* p = self->PaneById(id);
+            if (!p) return;
+            p->detailsPending = false;
+            if (p->detailsShown && p->tab) self->WithPane(*p, [&]() { self->UpdateDetails(); });
+        });
+    }
+
+    void MainWindow::UpdateDetails()
+    {
+        auto& pane = P();
+        if (!m_active) return;
+        const auto generation = ++pane.detailsGeneration;
+        const auto now = core::now_ticks();
+        auto picked = SelectedEntries();
+
+        pane.DetailsImage.Source(nullptr);
+        pane.DetailsTextScroll.Visibility(Visibility::Collapsed);
+        pane.DetailsText.Text(L"");
+        pane.DetailsCount.Visibility(Visibility::Collapsed);
+        pane.DetailsGlyph.Visibility(Visibility::Visible);
+        pane.DetailsGlyph.Foreground(dora_brush(L"DoraMutedBrush"));
+        auto facts = pane.DetailsFacts;
+        facts.Children().Clear();
+        facts.RowDefinitions().Clear();
+        auto add_fact = [&](std::wstring const& label, std::wstring const& value) {
+            if (value.empty()) return;
+            const auto row = static_cast<std::int32_t>(facts.RowDefinitions().Size());
+            facts.RowDefinitions().Append(RowDefinition{});
+            TextBlock name;
+            name.Text(label);
+            name.FontSize(12);
+            name.Foreground(dora_brush(L"DoraFaintBrush"));
+            TextBlock text;
+            text.Text(value);
+            text.FontSize(12);
+            text.TextWrapping(TextWrapping::Wrap);
+            text.TextAlignment(TextAlignment::Right);
+            text.HorizontalAlignment(HorizontalAlignment::Right);
+            text.Foreground(dora_brush(L"DoraTextBrush"));
+            text.IsTextSelectionEnabled(true);
+            Grid::SetRow(name, row);
+            Grid::SetRow(text, row);
+            Grid::SetColumn(text, 1);
+            facts.Children().Append(name);
+            facts.Children().Append(text);
+        };
+        auto set_name = [&](std::wstring const& stem, std::wstring const& ext) {
+            auto inlines = pane.DetailsName.Inlines();
+            inlines.Clear();
+            Documents::Run a;
+            a.Text(stem);
+            inlines.Append(a);
+            if (!ext.empty())
+            {
+                Documents::Run b;
+                b.Text(ext);
+                b.Foreground(dora_brush(L"DoraFaintBrush"));
+                b.FontWeight(Microsoft::UI::Text::FontWeights::Normal());
+                inlines.Append(b);
+            }
+        };
+        auto counts = [](std::size_t folders, std::size_t files) {
+            std::wstring text;
+            if (folders) text += group_digits(folders) + (folders == 1 ? L" folder" : L" folders");
+            if (folders && files) text += L", ";
+            if (files) text += group_digits(files) + (files == 1 ? L" file" : L" files");
+            return text.empty() ? std::wstring{ L"Empty" } : text;
+        };
+
+        if (picked.empty())
+        {
+            // Nothing selected: the folder itself.
+            const auto& tab = *m_active;
+            set_name(app::places::is_virtual(tab.path) ? app::places::title_of(tab.path) : leaf_name(tab.path), L"");
+            pane.DetailsType.Text(app::places::is_virtual(tab.path) ? L"" : L"Folder");
+            std::size_t folders = 0, files = 0;
+            if (tab.entries)
+                for (auto const& e : *tab.entries) (e.is_directory() ? folders : files) += 1;
+            pane.DetailsGlyph.Glyph(folders + files > 0 ? L"\uE8D5" : L"\uE8B7");
+            pane.DetailsGlyph.Foreground(dora_brush(L"DoraFolderBrush"));
+            add_fact(L"Contains", counts(folders, files));
+            if (!tab.free_text.empty()) add_fact(L"Drive", tab.free_text);
+            if (!app::places::is_virtual(tab.path)) add_fact(L"Location", tab.path);
+            return;
+        }
+
+        if (picked.size() > 1)
+        {
+            std::size_t folders = 0, files = 0;
+            std::uint64_t bytes = 0;
+            for (auto const& e : picked)
+            {
+                if (e.is_directory()) ++folders;
+                else
+                {
+                    ++files;
+                    bytes += e.size;
+                }
+            }
+            set_name(group_digits(picked.size()) + L" items", L"");
+            pane.DetailsType.Text(counts(folders, files));
+            pane.DetailsGlyph.Glyph(FileItem::GlyphFor(picked.front()));
+            if (picked.front().is_directory()) pane.DetailsGlyph.Foreground(dora_brush(L"DoraFolderBrush"));
+            pane.DetailsCount.Visibility(Visibility::Visible);
+            pane.DetailsCountText.Text(group_digits(picked.size()));
+            if (files) add_fact(folders ? L"Size of files" : L"Size", core::format_size(bytes));
+            return;
+        }
+
+        // One item.
+        const auto& e = picked.front();
+        std::wstring name = e.name;
+        std::wstring location;
+        if (const auto slash = name.find_last_of(L'\\'); slash != std::wstring::npos)
+        {
+            location = name.substr(0, slash); // a search result: the sub-folder it is in
+            name = name.substr(slash + 1);
+        }
+        const auto ext = e.is_directory() ? std::wstring_view{} : core::extension_of(name);
+        set_name(name.substr(0, name.size() - ext.size()), m_showExtensions ? std::wstring{ ext } : std::wstring{});
+        const bool place = e.tag != 0;
+        pane.DetailsType.Text(place ? L"" : type_name_of(e));
+        pane.DetailsGlyph.Glyph(FileItem::GlyphFor(e));
+        if (e.is_directory()) pane.DetailsGlyph.Foreground(dora_brush(L"DoraFolderBrush"));
+        if (!e.is_directory() && !place) add_fact(L"Size", core::format_size(e.size));
+        if (e.last_write) add_fact(L"Modified", core::format_relative_date(e.last_write, now));
+        if (e.creation) add_fact(L"Created", core::format_relative_date(e.creation, now));
+        if (!place) add_fact(L"Attributes", attribute_words(e.attributes));
+        if (!location.empty()) add_fact(L"In", location);
+        if (place || InPlace()) return;
+
+        // Preview, off the UI thread: text, a thumbnail, or (folders) whether it holds anything.
+        constexpr std::uint32_t offline = 0x1000;
+        if (e.is_online_only() || (e.attributes & offline)) return; // never download a file to preview it
+        const bool text = !e.is_directory() && e.size <= 8u * 1024 * 1024 && is_text_file(name);
+        LoadDetailsPreviewAsync(pane.id, generation, join(m_active->path, e.name), e.is_directory(), text);
+    }
+
+    fire_and_forget MainWindow::LoadDetailsPreviewAsync(std::uint32_t pane_id, std::uint64_t generation, std::wstring path, bool folder, bool text)
+    {
+        auto weak = get_weak();
+        auto dispatcher = m_dispatcher;
+        auto current = [weak, pane_id, generation]() -> Pane* {
+            auto self = weak.get();
+            if (!self) return nullptr;
+            auto* pane = self->PaneById(pane_id);
+            return pane && pane->detailsGeneration == generation ? pane : nullptr;
+        };
+
+        if (folder)
+        {
+            co_await resume_background();
+            std::wstring pattern = join(path, L"*");
+            WIN32_FIND_DATAW data{};
+            bool any = false;
+            HANDLE find = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data, FindExSearchNameMatch, nullptr, 0);
+            if (find != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    const std::wstring_view n{ data.cFileName };
+                    if (n != L"." && n != L"..") { any = true; break; }
+                } while (::FindNextFileW(find, &data));
+                ::FindClose(find);
+            }
+            co_await wil::resume_foreground(dispatcher);
+            if (auto* pane = current()) pane->DetailsGlyph.Glyph(any ? L"\uE8D5" : L"\uE8B7");
+            co_return;
+        }
+
+        if (text)
+        {
+            co_await resume_background();
+            auto preview = read_text_preview(path);
+            co_await wil::resume_foreground(dispatcher);
+            auto* pane = current();
+            if (!pane) co_return;
+            if (preview)
+            {
+                pane->DetailsText.Text(*preview);
+                pane->DetailsTextScroll.Visibility(Visibility::Visible);
+                pane->DetailsGlyph.Visibility(Visibility::Collapsed);
+                co_return;
+            }
+            // Not text after all: fall through to a thumbnail.
+        }
+
+        // A thumbnail (or the file's own icon, large) from Dora.ShellHost.
+        double scale = 1.0;
+        if (auto self = weak.get(); self && self->Root().XamlRoot()) scale = self->Root().XamlRoot().RasterizationScale();
+        const auto size = static_cast<std::uint32_t>(256 * scale);
+        app::ThumbnailHost::Instance().Request(
+            path, size, UINT64_MAX, // never dropped by the list's generations
+            [dispatcher, current](std::vector<std::uint8_t> pixels, std::uint32_t width, std::uint32_t height) {
+                if (pixels.empty()) return;
+                dispatcher.TryEnqueue([current, pixels = std::move(pixels), width, height]() {
+                    auto* pane = current();
+                    if (!pane) return;
+                    Media::Imaging::WriteableBitmap bitmap(static_cast<std::int32_t>(width), static_cast<std::int32_t>(height));
+                    std::memcpy(bitmap.PixelBuffer().data(), pixels.data(), pixels.size());
+                    bitmap.Invalidate();
+                    pane->DetailsImage.Source(bitmap);
+                    pane->DetailsGlyph.Visibility(Visibility::Collapsed);
+                });
+            });
+    }
+
+    // ---- sidebar sections fold (design system: Sidebar) ---------------------------------------------
+
+    void MainWindow::ApplySidebarFolds()
+    {
+        PinnedPanel().Visibility(m_pinnedFolded ? Visibility::Collapsed : Visibility::Visible);
+        if (m_pinnedFolded) PinHint().Visibility(Visibility::Collapsed);
+        else PinHint().Visibility(m_pins.empty() ? Visibility::Visible : Visibility::Collapsed);
+        PinnedChevron().Glyph(m_pinnedFolded ? L"\uE76C" : L"\uE70D");
+        DrivesPanel().Visibility(m_drivesFolded ? Visibility::Collapsed : Visibility::Visible);
+        DrivesChevron().Glyph(m_drivesFolded ? L"\uE76C" : L"\uE70D");
+    }
+
+    void MainWindow::OnPinnedHeaderTapped(IInspectable const&, TappedRoutedEventArgs const&)
+    {
+        m_pinnedFolded = !m_pinnedFolded;
+        SaveSettings();
+        ApplySidebarFolds();
+    }
+
+    void MainWindow::OnDrivesHeaderTapped(IInspectable const&, TappedRoutedEventArgs const&)
+    {
+        m_drivesFolded = !m_drivesFolded;
+        SaveSettings();
+        ApplySidebarFolds();
+    }
+
+    void MainWindow::OnSectionPointerEntered(IInspectable const& sender, PointerRoutedEventArgs const&)
+    {
+        sender.as<Grid>().Background(dora_brush(L"DoraActiveBrush"));
+    }
+
+    void MainWindow::OnSectionPointerExited(IInspectable const& sender, PointerRoutedEventArgs const&)
+    {
+        sender.as<Grid>().Background(dora_brush(L"DoraClearBrush"));
     }
 
     void MainWindow::SaveSettings()
@@ -3872,6 +4326,9 @@ namespace winrt::Dora::implementation
             values.Insert(L"viewMode", box_value(m_viewMode));
             values.Insert(L"iconZoom", box_value(m_iconZoom));
             values.Insert(L"startMode", box_value(m_startMode));
+            values.Insert(L"pinnedFolded", box_value(m_pinnedFolded));
+            values.Insert(L"detailsPanel", box_value(m_detailsPanel));
+            values.Insert(L"drivesFolded", box_value(m_drivesFolded));
             values.Insert(L"startFolder", box_value(hstring{ m_startFolder }));
         }
         catch (...)
@@ -3902,37 +4359,60 @@ namespace winrt::Dora::implementation
         m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), index, name, is_folder]() {
             auto self = weak.get();
             if (!self || self->m_renameIndex != index) return;
-            auto scroller = self->ListScroller();
-            const double offset = scroller ? scroller.VerticalOffset() : 0.0;
             auto box = self->RenameBox();
-            if (const auto layout = self->Layout(); layout.tiles)
-            {
-                const double scroll_x = self->ScrollOffset().X;
-                const double item_left = layout.origin_x + layout.ColumnOf(index) * layout.width - scroll_x;
-                const double item_top = layout.origin_y + layout.RowOf(index) * layout.height - offset;
-                if (layout.column_major)
-                {
-                    // Over the name, after the check and icon.
-                    Canvas::SetLeft(box, item_left + 50);
-                    Canvas::SetTop(box, item_top + 1);
-                    box.Width(std::max(360.0, layout.width - 50)); // long names: wider than the column, over the next one
-                }
-                else
-                {
-                    // Over the tile's name.
-                    Canvas::SetLeft(box, item_left - 10);
-                    Canvas::SetTop(box, item_top + layout.height - 40);
-                    box.Width(layout.width + 20);
-                }
-            }
-            else
-            {
-                Canvas::SetLeft(box, 64);
-                Canvas::SetTop(box, index * row_height - offset + 2);
-                box.Width(std::max(160.0, self->List().ActualWidth() - 64 - 300));
-            }
-            box.Text(name);
+            // Exactly where the row shows its name, in the same font: the name itself becomes
+            // editable (it hides meanwhile, SetRenaming), with no box of its own.
+            auto container = self->List().ContainerFromIndex(index).try_as<ListViewItem>();
+            auto root = container ? container.ContentTemplateRoot().try_as<FrameworkElement>() : nullptr;
+            auto name_text = root ? root.FindName(L"NameText").try_as<TextBlock>() : nullptr;
+            if (!name_text) return;
+            const bool tiles = self->m_viewMode == view_icons;
+            const auto at = name_text.TransformToVisual(self->MarqueeLayer()).TransformPoint({ 0, 0 });
+            const double list_right = self->List().ActualWidth() - 8;
+            box.FontSize(name_text.FontSize());
+            box.TextAlignment(tiles ? TextAlignment::Center : TextAlignment::Left);
+            box.HorizontalTextAlignment(tiles ? TextAlignment::Center : TextAlignment::Left); // the one TextBox honours (tiles: centred like the name)
+            box.TextWrapping(tiles ? TextWrapping::Wrap : TextWrapping::NoWrap);
+            double width = name_text.ActualWidth();
+            if (self->m_viewMode == view_columns) width = std::max(width, 320.0); // long names may run over the next column
+            else if (!tiles) width = std::max(width + 24, 320.0);                 // Details: room to type a longer name
+            width = std::min(width, std::max(80.0, list_right - at.X));
+            Canvas::SetLeft(box, at.X);
+            box.Width(width);
+            box.Height(std::numeric_limits<double>::quiet_NaN());
+            // Tiles: the box is as wide as the text and centred under the picture, like the name
+            // (and follows it while typing, FitRenameBox); the text box itself does not centre.
+            // (The tile, not the name's text block: the name is always centred in its tile.)
+            const auto tile_at = container.TransformToVisual(self->MarqueeLayer()).TransformPoint({ 0, 0 });
+            self->m_renameCenterX = tiles ? tile_at.X + container.ActualWidth() / 2 : -1;
+            self->m_renameMaxWidth = container.ActualWidth() - 8;
+            self->m_source->SetRenaming(index, true);
             box.Visibility(Visibility::Visible);
+            box.Text(name);
+            self->FitRenameBox();
+            box.UpdateLayout(); // its template exists from here on
+            // Vertically: its line on the name's line (rows), or from the name's top (tiles).
+            Canvas::SetTop(box, tiles ? at.Y : at.Y + (name_text.ActualHeight() - box.ActualHeight()) / 2);
+            // No clear (x) button: it is a name being edited, not a search field.
+            for (auto node : { box.as<DependencyObject>() })
+            {
+                std::vector<DependencyObject> stack{ node };
+                while (!stack.empty())
+                {
+                    auto d = stack.back();
+                    stack.pop_back();
+                    if (auto button = d.try_as<Button>(); button && button.Name() == L"DeleteButton")
+                    {
+                        button.Width(0);
+                        button.MinWidth(0);
+                        button.Opacity(0);
+                        button.IsHitTestVisible(false);
+                        button.IsTabStop(false);
+                    }
+                    const auto count = Media::VisualTreeHelper::GetChildrenCount(d);
+                    for (std::int32_t i = 0; i < count; ++i) stack.push_back(Media::VisualTreeHelper::GetChild(d, i));
+                }
+            }
             box.Focus(FocusState::Programmatic);
             // Select the name without its extension, so typing keeps ".docx" (folders: everything).
             const auto ext = is_folder ? std::wstring_view{} : core::extension_of(name);
@@ -3940,11 +4420,26 @@ namespace winrt::Dora::implementation
         });
     }
 
+    void MainWindow::FitRenameBox()
+    {
+        if (m_renameCenterX < 0) return; // rows: the box keeps its width
+        auto box = RenameBox();
+        TextBlock probe;
+        probe.FontSize(box.FontSize());
+        probe.FontFamily(box.FontFamily());
+        probe.Text(box.Text());
+        probe.Measure({ std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity() });
+        const double width = std::clamp(probe.DesiredSize().Width + 6.0, 24.0, m_renameMaxWidth); // + the caret
+        Canvas::SetLeft(box, m_renameCenterX - width / 2);
+        box.Width(width);
+    }
+
     void MainWindow::EndRename(bool commit)
     {
         if (m_renameIndex < 0) return;
         const auto folder = m_renameFolder, old_name = m_renameOld;
         std::wstring new_name{ RenameBox().Text() };
+        m_source->SetRenaming(m_renameIndex, false);
         m_renameIndex = -1;
         RenameBox().Visibility(Visibility::Collapsed);
         while (!new_name.empty() && (new_name.back() == L' ' || new_name.back() == L'.')) new_name.pop_back(); // as Windows does
@@ -4616,7 +5111,13 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnContainerContentChanging(ListViewBase const& sender, ContainerContentChangingEventArgs const& args)
     {
-        if (args.InRecycleQueue() || m_viewMode != 0) return; // columns exist in the details view only
+        if (args.InRecycleQueue()) return;
+        // A reused container takes on its new item's look: only the row picked up for a drag is see-through.
+        args.ItemContainer().Opacity(m_liftedIndex >= 0 && static_cast<std::int32_t>(args.ItemIndex()) == m_liftedIndex &&
+                                             PaneOfElement(sender) == &P()
+                                         ? 0.6
+                                         : 1.0);
+        if (m_viewMode != 0) return; // columns exist in the details view only
         auto* pane = PaneOfElement(sender);
         const std::int32_t shown = pane && pane->narrow ? 0 : m_columns;
         auto grid = args.ItemContainer().ContentTemplateRoot().try_as<Grid>();
@@ -4776,6 +5277,7 @@ namespace winrt::Dora::implementation
             pane->scroller = nullptr; // the list's scroll viewer is found again for the new panel
         }
         UpdateViewControls();
+        ApplyDetailsPanel();
         if (m_active) m_source->Reset(VisibleEntries(*m_active), m_active->path); // fresh items for the new template
         UpdateCounts();
         for (auto& [id, pane] : m_panes)
@@ -4987,6 +5489,7 @@ namespace winrt::Dora::implementation
 
         pane.source = make_self<app::FileListSource>(m_hiDpiIcons);
         pane.source->SetShowExtensions(m_showExtensions);
+        pane.source->SetCutPaths(m_cutPaths);
         pane.FileList.ItemsSource(pane.source.as<Windows::Foundation::Collections::IObservableVector<IInspectable>>());
 
         // Tabs. Handlers look the split up by id: a closed split's elements may still raise events.
@@ -5091,6 +5594,10 @@ namespace winrt::Dora::implementation
         };
         pane.NewButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(NewMenu(), sender); });
         pane.MoreButton.Click([this, show_menu](IInspectable const& sender, auto&&) { show_menu(ViewMenu(), sender); });
+        pane.DetailsToggle.Click([this](IInspectable const& sender, auto&&) {
+            EnsureActivePane(sender);
+            ToggleDetailsPanel();
+        });
         pane.ViewButton.Click([this](IInspectable const& sender, auto&&) {
             EnsureActivePane(sender);
             m_viewChipOpen = sender.as<Button>();
@@ -5142,6 +5649,7 @@ namespace winrt::Dora::implementation
         });
         pane.RenameBox.KeyDown({ this, &MainWindow::OnRenameKeyDown });
         pane.RenameBox.LostFocus({ this, &MainWindow::OnRenameLostFocus });
+        pane.RenameBox.TextChanged([this](auto&&, auto&&) { if (m_renameIndex >= 0) FitRenameBox(); });
         pane.FocusSink.KeyDown([this](IInspectable const&, KeyRoutedEventArgs const& args) {
             // Empty folder: only going up makes sense.
             const auto key = args.Key();
@@ -5545,8 +6053,10 @@ namespace winrt::Dora::implementation
 
     void MainWindow::UpdatePaneWidth(Pane& pane)
     {
-        const double width = pane.Card.ActualWidth();
-        if (width <= 0) return;
+        const double card_width = pane.Card.ActualWidth();
+        if (card_width <= 0) return;
+        if (const bool shown = m_detailsPanel && card_width >= 900; shown != pane.detailsShown) ApplyDetailsPanel();
+        const double width = card_width - (pane.detailsShown ? 300 : 0); // what the list has
         UpdateSearchWidth(pane);
         pane.TimingText.Visibility(width < 560 ? Visibility::Collapsed : Visibility::Visible); // free space: only with room to spare
         const bool narrow = width < 760;
@@ -5726,9 +6236,9 @@ namespace winrt::Dora::implementation
         add(L"split.next", L"Next split", L"SPLITS", false, { key(VK_F6) }, [](MainWindow& w) { w.NextSplit(); });
         add(L"split.close", L"Close split", L"SPLITS", false, {}, [](MainWindow& w) { w.ClosePane(w.m_pane, true); });
 
-        add(L"file.copy", L"Copy", L"FILES", true, { key('C', ctrl) }, [](MainWindow& w) { w.CopySelection(false); });
-        add(L"file.cut", L"Cut", L"FILES", true, { key('X', ctrl) }, [](MainWindow& w) { w.CopySelection(true); });
-        add(L"file.paste", L"Paste", L"FILES", true, { key('V', ctrl) }, [](MainWindow& w) { w.PasteHere(); });
+        add(L"file.copy", L"Copy", L"FILES", false, { key('C', ctrl) }, [](MainWindow& w) { w.CopySelection(false); });
+        add(L"file.cut", L"Cut", L"FILES", false, { key('X', ctrl) }, [](MainWindow& w) { w.CopySelection(true); });
+        add(L"file.paste", L"Paste", L"FILES", false, { key('V', ctrl) }, [](MainWindow& w) { w.PasteHere(); });
         add(L"file.delete", L"Delete", L"FILES", true, { key(VK_DELETE) }, [](MainWindow& w) { w.DeleteSelection(false); });
         add(L"file.deletePermanently", L"Delete permanently", L"FILES", true, { key(VK_DELETE, shift) }, [](MainWindow& w) { w.DeleteSelection(true); });
         add(L"file.rename", L"Rename", L"FILES", true, { key(VK_F2) }, [](MainWindow& w) {
@@ -5749,6 +6259,7 @@ namespace winrt::Dora::implementation
         add(L"view.icons", L"Icons view", L"VIEW", false, { key('3', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(2); });
         add(L"view.bigger", L"Bigger (zoom in)", L"VIEW", false, { key(VK_OEM_PLUS, ctrl), key(VK_ADD, ctrl) }, [](MainWindow& w) { w.ZoomBy(1); });
         add(L"view.smaller", L"Smaller (zoom out)", L"VIEW", false, { key(VK_OEM_MINUS, ctrl), key(VK_SUBTRACT, ctrl) }, [](MainWindow& w) { w.ZoomBy(-1); });
+        add(L"view.detailsPanel", L"Details panel", L"VIEW", false, { key('P', alt | shift) }, [](MainWindow& w) { w.ToggleDetailsPanel(); });
         add(L"app.settings", L"Settings", L"VIEW", false, { key(VK_OEM_COMMA, ctrl) }, [](MainWindow& w) { w.OpenSettings(); });
 
         m_keymap = core::Keymap{ std::move(defaults) };
@@ -5889,6 +6400,7 @@ namespace winrt::Dora::implementation
         ViewIconsItem().KeyboardAcceleratorTextOverride(KeysText(L"view.icons"));
         ZoomInItem().KeyboardAcceleratorTextOverride(KeysText(L"view.bigger"));
         ZoomOutItem().KeyboardAcceleratorTextOverride(KeysText(L"view.smaller"));
+        DetailsPanelItem().KeyboardAcceleratorTextOverride(KeysText(L"view.detailsPanel"));
         set(SettingsItem(), L"app.settings");
         set(NewFolderItem(), L"file.newFolder");
         set(SplitRightItem(), L"split.right");

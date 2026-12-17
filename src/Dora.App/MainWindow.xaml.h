@@ -125,7 +125,7 @@ namespace winrt::Dora::implementation
     X(Microsoft::UI::Xaml::Controls::TextBlock, ListMessage)                 \
     X(Microsoft::UI::Xaml::Controls::TextBlock, CountText)                   \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SelectionText)               \
-    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                      X(Microsoft::UI::Xaml::Controls::Button, ViewButton)                         X(Microsoft::UI::Xaml::Shapes::Path, ViewChipIcons)                          X(Microsoft::UI::Xaml::Shapes::Path, ViewChipColumns)                        X(Microsoft::UI::Xaml::Shapes::Path, ViewChipDetails)                        X(Microsoft::UI::Xaml::Controls::TextBlock, ViewChipText)                \
+    X(Microsoft::UI::Xaml::Controls::TextBlock, TimingText)                      X(Microsoft::UI::Xaml::Controls::Button, ViewButton)                         X(Microsoft::UI::Xaml::Shapes::Path, ViewChipIcons)                          X(Microsoft::UI::Xaml::Shapes::Path, ViewChipColumns)                        X(Microsoft::UI::Xaml::Shapes::Path, ViewChipDetails)                        X(Microsoft::UI::Xaml::Controls::TextBlock, ViewChipText)                    X(Microsoft::UI::Xaml::Controls::Button, DetailsToggle)                      X(Microsoft::UI::Xaml::Shapes::Path, DetailsToggleIcon)                      X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsPanel)                 X(Microsoft::UI::Xaml::Controls::FontIcon, DetailsGlyph)                     X(Microsoft::UI::Xaml::Controls::Image, DetailsImage)                        X(Microsoft::UI::Xaml::Controls::ScrollViewer, DetailsTextScroll)            X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsText)                     X(Microsoft::UI::Xaml::Controls::Border, DetailsCount)                       X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsCountText)                X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsName)                     X(Microsoft::UI::Xaml::Controls::TextBlock, DetailsType)                     X(Microsoft::UI::Xaml::Controls::Grid, DetailsFacts)                     \
     X(Microsoft::UI::Xaml::Controls::Border, SplitZone)                      \
     X(Microsoft::UI::Xaml::Controls::TextBlock, SplitZoneText)
 
@@ -142,6 +142,9 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Xaml::Controls::ScrollViewer scroller{ nullptr };
         // Active vs. other splits: recoloured by UpdatePaneLooks.
         Microsoft::UI::Xaml::Media::SolidColorBrush tabBack, tabFore, selection, selectionHover, check, heading;
+        std::uint64_t detailsGeneration = 0; // the details panel's latest content (late previews are dropped)
+        bool detailsPending = false;         // an update is queued
+        bool detailsShown = false;           // the panel is on and the split is wide enough
         bool narrow = false; // too narrow for the optional columns and the wide search box
         bool veryNarrow = false;
     };
@@ -173,6 +176,10 @@ namespace winrt::Dora::implementation
         void OnPinDragOver(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         void OnPinDragLeave(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
         fire_and_forget OnPinDrop(IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+        void OnPinnedHeaderTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+        void OnDrivesHeaderTapped(IInspectable const&, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const&);
+        void OnSectionPointerEntered(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+        void OnSectionPointerExited(IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
         void OnFilterTextChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
         void OnFilterKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnFilterGotFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -186,6 +193,7 @@ namespace winrt::Dora::implementation
                                         Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const&);
         void OnViewModeClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnZoomInClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnDetailsPanelClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnZoomOutClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnViewFlyoutOpened(IInspectable const&, IInspectable const&);
         void OnViewFlyoutClosed(IInspectable const&, IInspectable const&);
@@ -314,6 +322,10 @@ namespace winrt::Dora::implementation
         void ShowDoraMenu(POINT screen, Windows::Foundation::Point list_point);
         void ShowDoraMenuAtSelection();
         void CopySelection(bool cut);
+        void SetCutItems(std::shared_ptr<const std::unordered_set<std::wstring>> paths, std::function<bool()> still_there);
+        std::shared_ptr<const std::unordered_set<std::wstring>> m_cutPaths; // cut, not yet pasted (lower-case full paths)
+        std::function<bool()> m_cutStillThere;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_cutTimer{ nullptr };
         void PasteHere();
         void DeleteSelection(bool permanent);
         void CopyPaths(bool quoted);
@@ -330,6 +342,8 @@ namespace winrt::Dora::implementation
         bool IsSelected(std::int32_t index);
         std::int32_t RowAt(Windows::Foundation::Point list_point);
         void SetPressedRowLifted(bool lifted);
+        void UnliftRow();
+        std::int32_t m_liftedIndex = -1; // the row shown see-through while it is picked up for a drag
         void UpdateFocusVisual();
 
         // Dropping files into the list
@@ -427,6 +441,9 @@ namespace winrt::Dora::implementation
         void RefreshTabsShowing(std::wstring path);
         void BeginRename(std::int32_t index);
         void EndRename(bool commit);
+        void FitRenameBox();             // tiles: as wide as the text, centred on the tile
+        double m_renameCenterX = -1;     // tiles: the name's centre in the overlay (-1: rows)
+        double m_renameMaxWidth = 0;
         ::dora::app::EntrySnapshot VisibleEntries(TabState& tab);
         void ApplyFilter();
         void StartSearch(std::wstring pattern);
@@ -444,6 +461,13 @@ namespace winrt::Dora::implementation
         void ZoomBy(std::int32_t steps);
         void WheelZoom(std::int32_t delta); // mouse wheel delta (120 per notch) -> stops
         void UpdateViewControls();
+        // The details panel (design system: DetailsPanel): on/off for every split, filled per split.
+        void ToggleDetailsPanel();
+        void ApplyDetailsPanel();
+        void ScheduleDetails(Pane& pane);
+        void UpdateDetails(); // the active (or WithPane) split's panel
+        fire_and_forget LoadDetailsPreviewAsync(std::uint32_t pane_id, std::uint64_t generation, std::wstring path, bool folder, bool text);
+        bool m_detailsPanel = false;
         void OnListWheel(IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args);
         // Where items are, in the list's content coordinates (scroll offsets included). Details:
         // one column of fixed-height rows. Icons: a grid filled row by row. Columns: a grid
@@ -490,6 +514,9 @@ namespace winrt::Dora::implementation
         bool m_mica = true;               // translucent window background
         std::int32_t m_startMode = 0;     // 0 = last session's tabs, 1 = Home, 2 = This PC, 3 = m_startFolder
         std::wstring m_startFolder;
+        bool m_pinnedFolded = false;      // sidebar sections folded (saved)
+        bool m_drivesFolded = false;
+        void ApplySidebarFolds();
         std::vector<std::wstring> m_pins;  // pinned folders, in sidebar order (saved in LocalSettings)
         std::int32_t m_renameIndex = -1;  // inline rename in progress
         bool m_quietCursor = false;       // list focused by a click: hide the keyboard outline until a key moves it

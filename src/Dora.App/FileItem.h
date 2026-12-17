@@ -34,6 +34,10 @@ namespace winrt::Dora::implementation
         double CheckOpacity() const { return m_checked ? 1.0 : 0.0; }
         void SetChecked(bool checked);
         double CursorOpacity() const { return m_cursor ? 1.0 : 0.0; }
+        double ItemOpacity() const { return m_cut ? 0.4 : m_hidden ? 0.55 : 1.0; }
+        double TextOpacity() const { return m_renaming ? 0.0 : ItemOpacity(); }
+        void SetCut(bool cut);
+        void SetRenaming(bool renaming);
         void SetCursor(bool cursor);
 
         // UI thread. Folders: the solid folder glyph once the folder is known to hold something
@@ -69,6 +73,9 @@ namespace winrt::Dora::implementation
         Microsoft::UI::Xaml::Media::ImageSource m_icon{ nullptr };
         bool m_checked = false;
         bool m_cursor = false;
+        bool m_hidden = false;   // hidden attribute: shown dimmed (design system: FileRow)
+        bool m_cut = false;      // cut to the clipboard: dimmed until pasted
+        bool m_renaming = false; // its name is being edited in place
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
     };
 }

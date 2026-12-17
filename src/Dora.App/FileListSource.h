@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace dora::app
@@ -55,6 +56,11 @@ namespace dora::app
             if (!m_placeItems || entry.tag == 0 || entry.tag > m_placeItems->size()) return nullptr;
             return &(*m_placeItems)[entry.tag - 1];
         }
+
+        // Cut items (full paths, lower case) are dimmed until pasted. Applies to existing rows too.
+        void SetCutPaths(std::shared_ptr<const std::unordered_set<std::wstring>> cut);
+        // The row whose name is being edited in place hides its own name meanwhile.
+        void SetRenaming(std::int32_t index, bool renaming);
 
         // Row that shows the keyboard-cursor outline (-1 = none).
         void SetCursor(std::int32_t index);
@@ -112,6 +118,8 @@ namespace dora::app
         bool m_fillRunning = false;
         std::unordered_map<std::wstring, bool> m_hasContent;
         std::shared_ptr<const places::Items> m_placeItems;
+        std::shared_ptr<const std::unordered_set<std::wstring>> m_cut;
+        bool IsCut(::dora::core::FileEntry const& entry) const;
         bool IsChecked(std::uint32_t index) const noexcept;
         std::int64_t m_now = 0;                // "now" for relative dates, fixed per snapshot
         winrt::Microsoft::UI::Xaml::Media::Brush m_folderBrush{ nullptr };

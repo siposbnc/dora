@@ -13,7 +13,9 @@ namespace dora::app::shell
     bool InvokeVerb(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, char const* verb);
 
     // Puts the items on the clipboard as files (paste works in Explorer and other apps too).
-    void CopyToClipboard(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool cut);
+    // Returns a check that is true while these items are still what the clipboard holds (empty
+    // function when nothing was put there): cut items stay dimmed until then.
+    std::function<bool()> CopyToClipboard(HWND owner, std::wstring const& folder, std::vector<std::wstring> const& names, bool cut);
 
     // Starts a Windows drag of the items (drop them in Explorer, on the desktop, into mail...).
     // Runs the drag loop and returns when the drop is done. UI thread, mouse button down.

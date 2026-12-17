@@ -81,6 +81,7 @@ namespace winrt::Dora::implementation
             }
         }
         m_attributes = hstring{ letters };
+        m_hidden = entry.tag == 0 && (entry.attributes & 0x2) != 0; // FILE_ATTRIBUTE_HIDDEN
         if (cloud)
         {
             // Same meaning as Explorer's status column: cloud = online-only, filled check = always
@@ -106,6 +107,21 @@ namespace winrt::Dora::implementation
         if (m_glyph == filled) return;
         m_glyph = filled;
         m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"Glyph" });
+    }
+
+    void FileItem::SetCut(bool cut)
+    {
+        if (m_cut == cut) return;
+        m_cut = cut;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"ItemOpacity" });
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"TextOpacity" });
+    }
+
+    void FileItem::SetRenaming(bool renaming)
+    {
+        if (m_renaming == renaming) return;
+        m_renaming = renaming;
+        m_propertyChanged(*this, Microsoft::UI::Xaml::Data::PropertyChangedEventArgs{ L"TextOpacity" });
     }
 
     void FileItem::SetChecked(bool checked)

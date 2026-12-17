@@ -125,6 +125,7 @@ namespace dora::app
             if (entry.is_directory() && entry.tag == 0) RequestFolderFill(entry, item);
             if (m_thumbSize > 0) RequestThumbnail(entry, item);
             if (IsChecked(index)) item->SetChecked(true);
+            if (m_cut && IsCut(entry)) item->SetCut(true);
             if (static_cast<std::int32_t>(index) == m_cursor) item->SetCursor(true);
             slot = item.as<IInspectable>();
         }
@@ -148,6 +149,34 @@ namespace dora::app
         {
             if (m_items[i]) winrt::get_self<winrt::Dora::implementation::FileItem>(m_items[i].as<winrt::Dora::FileItem>())->SetChecked(IsChecked(i));
         }
+    }
+
+    bool FileListSource::IsCut(::dora::core::FileEntry const& entry) const
+    {
+        if (!m_cut || m_cut->empty() || entry.tag != 0) return false;
+        std::wstring full = m_folder;
+        if (!full.empty() && full.back() != L'\\') full += L'\\';
+        full += entry.name;
+        for (auto& ch : full) ch = static_cast<wchar_t>(::towlower(ch));
+        return m_cut->contains(full);
+    }
+
+    void FileListSource::SetCutPaths(std::shared_ptr<const std::unordered_set<std::wstring>> cut)
+    {
+        m_cut = std::move(cut);
+        for (std::uint32_t i = 0; i < m_items.size(); ++i)
+        {
+            if (m_items[i])
+                winrt::get_self<winrt::Dora::implementation::FileItem>(m_items[i].as<winrt::Dora::FileItem>())->SetCut(IsCut((*m_entries)[i]));
+        }
+    }
+
+    void FileListSource::SetRenaming(std::int32_t index, bool renaming)
+    {
+        if (index < 0 || static_cast<std::size_t>(index) >= m_items.size()) return;
+        if (renaming) GetAt(static_cast<std::uint32_t>(index)); // make sure the row object exists
+        if (auto& slot = m_items[static_cast<std::size_t>(index)])
+            winrt::get_self<winrt::Dora::implementation::FileItem>(slot.as<winrt::Dora::FileItem>())->SetRenaming(renaming);
     }
 
     void FileListSource::SetCursor(std::int32_t index)
