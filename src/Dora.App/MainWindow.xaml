@@ -272,13 +272,35 @@
                                 </AutoSuggestBox>
                             </Grid>
 
-                            <!-- Search: filters this folder as you type; with "Subfolders" on, Enter searches below it. -->
-                            <Grid x:Name="SearchArea" Grid.Column="2" Width="300" Height="36" CornerRadius="10" Padding="11,0,3,0"
+                            <!-- Search: filters this folder as you type; with "Subfolders" on, Enter searches names below it;
+                                 with "Contents" on, Enter searches the text inside files (Windows Search). -->
+                            <Grid x:Name="SearchArea" Grid.Column="2" Width="360" Height="36" CornerRadius="10" Padding="11,0,3,0"
                                   ColumnSpacing="8" Background="{StaticResource DoraRaisedBrush}" VerticalAlignment="Center"
                                   BorderThickness="1" BorderBrush="{StaticResource DoraClearBrush}">
+                                <Grid.Resources>
+                                    <StaticResource x:Key="ToggleButtonBackground" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
+                                    <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
+                                    <StaticResource x:Key="ToggleButtonForeground" ResourceKey="DoraMutedBrush" />
+                                    <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
+                                    <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="DoraTextBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="DoraAccentFillBrush" />
+                                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="DoraAccentFillStrongBrush" />
+                                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="DoraAccentFillBrush" />
+                                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="DoraAccentBrush" />
+                                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="DoraAccentBrush" />
+                                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="DoraAccentBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="DoraClearBrush" />
+                                    <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="DoraClearBrush" />
+                                </Grid.Resources>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Center" />
@@ -294,32 +316,15 @@
                                         <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
                                     </TextBox.Resources>
                                 </TextBox>
-                                <!-- A chip (design system: Button): quiet when off, accent wash when on. -->
+                                <!-- Chips (design system: Button, TextField): quiet when off, accent wash when on. At most one is on. -->
                                 <ToggleButton x:Name="SubfoldersToggle" Grid.Column="2" Height="28" Padding="8,0" CornerRadius="7"
                                               FontSize="12" Content="Subfolders"
                                               FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0"
-                                              ToolTipService.ToolTip="Search this folder and everything below it (Enter)">
-                                    <ToggleButton.Resources>
-                                        <StaticResource x:Key="ToggleButtonBackground" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBackgroundPointerOver" ResourceKey="DoraPressedStrongBrush" />
-                                        <StaticResource x:Key="ToggleButtonBackgroundPressed" ResourceKey="DoraPressedBrush" />
-                                        <StaticResource x:Key="ToggleButtonForeground" ResourceKey="DoraMutedBrush" />
-                                        <StaticResource x:Key="ToggleButtonForegroundPointerOver" ResourceKey="DoraTextBrush" />
-                                        <StaticResource x:Key="ToggleButtonForegroundPressed" ResourceKey="DoraTextBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrush" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrushPointerOver" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrushPressed" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="DoraAccentFillBrush" />
-                                        <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="DoraAccentFillStrongBrush" />
-                                        <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="DoraAccentFillBrush" />
-                                        <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="DoraAccentBrush" />
-                                        <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="DoraAccentBrush" />
-                                        <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="DoraAccentBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPointerOver" ResourceKey="DoraClearBrush" />
-                                        <StaticResource x:Key="ToggleButtonBorderBrushCheckedPressed" ResourceKey="DoraClearBrush" />
-                                    </ToggleButton.Resources>
-                                </ToggleButton>
+                                              ToolTipService.ToolTip="Search names in this folder and everything below it (Enter)" />
+                                <ToggleButton x:Name="ContentsToggle" Grid.Column="3" Height="28" Padding="8,0" CornerRadius="7"
+                                              FontSize="12" Content="Contents"
+                                              FocusVisualPrimaryThickness="1" FocusVisualSecondaryThickness="0"
+                                              ToolTipService.ToolTip="Search the text inside files here and below, with Windows Search (Enter)" />
                             </Grid>
 
                             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -681,6 +686,55 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" Foreground="{StaticResource DoraMutedBrush}" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuFlyout>
+            </Button.Flyout>
+        </Button>
+        <!-- The command palette (design system: CommandPalette), Ctrl+Shift+P. Shown at the top centre. -->
+        <Button x:Name="PaletteHost" Visibility="Collapsed">
+            <Button.Flyout>
+                <Flyout x:Name="PaletteFlyout" Placement="Bottom" Opened="OnPaletteOpened" Closed="OnPaletteClosed">
+                    <Flyout.FlyoutPresenterStyle>
+                        <Style TargetType="FlyoutPresenter">
+                            <Setter Property="Background" Value="{StaticResource DoraOverlayBrush}" />
+                            <Setter Property="BorderBrush" Value="{StaticResource DoraOverlayBorderBrush}" />
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="CornerRadius" Value="12" />
+                            <Setter Property="Padding" Value="4" />
+                            <Setter Property="MinWidth" Value="0" />
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="MaxWidth" Value="2000" />
+                            <Setter Property="MaxHeight" Value="2000" />
+                            <Setter Property="ScrollViewer.VerticalScrollMode" Value="Disabled" />
+                            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled" />
+                        </Style>
+                    </Flyout.FlyoutPresenterStyle>
+                    <StackPanel x:Name="PalettePanel" Width="560">
+                        <Grid Height="40" Padding="10,0" ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource DoraFaintBrush}" VerticalAlignment="Center" />
+                            <TextBox x:Name="PaletteBox" Grid.Column="1" VerticalAlignment="Center" BorderThickness="0" Padding="0,5,0,5"
+                                     MinHeight="0" Background="Transparent" PlaceholderText="Type a command"
+                                     TextChanged="OnPaletteTextChanged" PreviewKeyDown="OnPaletteKeyDown">
+                                <TextBox.Resources>
+                                    <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="Transparent" />
+                                    <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="Transparent" />
+                                    <Thickness x:Key="TextControlBorderThemeThicknessFocused">0</Thickness>
+                                </TextBox.Resources>
+                            </TextBox>
+                        </Grid>
+                        <Border Height="1" Margin="8,3" Background="{StaticResource DoraOverlayBorderBrush}" />
+                        <ScrollViewer x:Name="PaletteScroll" MaxHeight="338" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="PaletteRows" Spacing="2" />
+                        </ScrollViewer>
+                        <TextBlock x:Name="PaletteEmpty" Text="No commands match" Height="32" Padding="10,6,10,0"
+                                   Foreground="{StaticResource DoraFaintBrush}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Flyout>
             </Button.Flyout>
         </Button>
         <!-- The view panel behind each split's view chip (design system: ViewControl). One panel,

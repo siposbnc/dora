@@ -59,6 +59,7 @@ namespace winrt::Dora::implementation
         // Filter (as you type, this folder) and search (this folder and below, Enter with Subfolders on)
         std::wstring filter;
         std::wstring search;
+        bool contents = false;                      // the search looks inside files (Windows Search), not at names
         ::dora::app::EntrySnapshot filtered;        // cache: entries filtered by filtered_text
         ::dora::app::EntrySnapshot filtered_from;
         std::wstring filtered_text;
@@ -103,6 +104,7 @@ namespace winrt::Dora::implementation
     X(Microsoft::UI::Xaml::Controls::Grid, SearchArea)                       \
     X(Microsoft::UI::Xaml::Controls::TextBox, FilterBox)                     \
     X(Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, SubfoldersToggle) \
+    X(Microsoft::UI::Xaml::Controls::Primitives::ToggleButton, ContentsToggle) \
     X(Microsoft::UI::Xaml::Controls::Button, NewButton)                      \
     X(Microsoft::UI::Xaml::Controls::Button, MoreButton)                     \
     X(Microsoft::UI::Xaml::Controls::Grid, ColumnHeader)                     \
@@ -195,6 +197,11 @@ namespace winrt::Dora::implementation
         void OnFilterGotFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnFilterLostFocus(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnSubfoldersToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnContentsToggled(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void OnPaletteOpened(IInspectable const&, IInspectable const&);
+        void OnPaletteClosed(IInspectable const&, IInspectable const&);
+        void OnPaletteTextChanged(IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
+        void OnPaletteKeyDown(IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
         void OnViewOptionClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnCreatedHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
         void OnTypeHeaderClick(IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -456,8 +463,29 @@ namespace winrt::Dora::implementation
         double m_renameMaxWidth = 0;
         ::dora::app::EntrySnapshot VisibleEntries(TabState& tab);
         void ApplyFilter();
-        void StartSearch(std::wstring pattern);
+        void StartSearch(std::wstring pattern, bool contents = false);
         void EndSearch();
+        void OnSearchChip(bool contents); // Subfolders or Contents was clicked
+
+        // Command palette (design system: CommandPalette).
+        struct PaletteEntry
+        {
+            std::wstring id;
+            std::wstring label;
+            std::wstring group;
+            std::wstring keys;
+            std::function<void()> run;
+        };
+        void TogglePalette();
+        void FillPalette();
+        void HighlightPaletteRow(int index, bool scroll);
+        void RunPaletteRow(int index);
+        std::vector<PaletteEntry> m_paletteEntries;
+        std::vector<std::size_t> m_paletteShown;   // rows on screen: indexes into m_paletteEntries
+        int m_paletteIndex = -1;                   // the highlighted row
+        std::vector<std::wstring> m_paletteRecent; // ids, most recent first (saved)
+        std::function<void()> m_palettePending;    // runs once the palette has closed
+        Microsoft::UI::Xaml::Controls::Control m_paletteReturn{ nullptr }; // had the keys before
         void LoadSettings();
         void SaveSettings();
         void ApplyTheme();

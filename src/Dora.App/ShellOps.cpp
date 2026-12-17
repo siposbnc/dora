@@ -2,6 +2,7 @@
 #include "ShellOps.h"
 
 #include "dora/core/enumerate.h"
+#include "dora/core/terminal.h"
 #include "dora/core/undo.h"
 
 #include <shlobj.h>
@@ -11,6 +12,8 @@
 #include <optional>
 #include <thread>
 #include <unordered_set>
+
+#include <winrt/Windows.Data.Json.h>
 
 using winrt::com_ptr;
 
@@ -492,12 +495,108 @@ namespace dora::app::shell
         ::SHOpenWithDialog(owner, &info);
     }
 
-    void OpenTerminal(std::wstring const& folder)
+    namespace
     {
-        // A trailing backslash would escape the closing quote ("C:\" -> C:\.).
-        std::wstring dir = folder;
-        if (!dir.empty() && dir.back() == L'\\') dir += L'.';
-        const std::wstring args = L"-d \"" + dir + L"\"";
+        // Where Windows Terminal keeps its settings: the Store version, Preview, then unpackaged.
+        std::wstring terminal_settings_file()
+        {
+            PWSTR raw = nullptr;
+            if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw))) return {};
+            const std::wstring local = raw;
+            ::CoTaskMemFree(raw);
+            for (auto const* relative : { L"\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
+                                          L"\\Packages\\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\\LocalState\\settings.json",
+                                          L"\\Microsoft\\Windows Terminal\\settings.json" })
+            {
+                std::wstring path = local + relative;
+                if (::GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
+            }
+            return {};
+        }
+
+        std::wstring read_utf8(std::wstring const& path)
+        {
+            HANDLE file = ::CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file == INVALID_HANDLE_VALUE) return {};
+            std::string bytes;
+            LARGE_INTEGER size{};
+            if (::GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < 8 * 1024 * 1024)
+            {
+                bytes.resize(static_cast<std::size_t>(size.QuadPart));
+                DWORD read = 0;
+                if (!::ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)) read = 0;
+                bytes.resize(read);
+            }
+            ::CloseHandle(file);
+            if (bytes.size() >= 3 && bytes.compare(0, 3, "\xEF\xBB\xBF") == 0) bytes.erase(0, 3);
+            if (bytes.empty()) return {};
+            const int count = ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
+            std::wstring text(static_cast<std::size_t>(count), L'\0');
+            ::MultiByteToWideChar(CP_UTF8, 0, bytes.data(), static_cast<int>(bytes.size()), text.data(), count);
+            return text;
+        }
+
+        std::vector<TerminalProfile> parse_profiles(std::wstring const& text)
+        {
+            using namespace winrt::Windows::Data::Json;
+            std::vector<TerminalProfile> profiles;
+            JsonObject root{ nullptr };
+            if (!JsonObject::TryParse(::dora::core::strip_json_comments(text), root)) return profiles;
+            // "profiles" is either { "defaults": {...}, "list": [...] } or the list itself.
+            JsonArray list{ nullptr };
+            if (root.HasKey(L"profiles"))
+            {
+                auto value = root.GetNamedValue(L"profiles");
+                if (value.ValueType() == JsonValueType::Array) list = value.GetArray();
+                else if (value.ValueType() == JsonValueType::Object)
+                {
+                    auto object = value.GetObject();
+                    if (object.HasKey(L"list") && object.GetNamedValue(L"list").ValueType() == JsonValueType::Array)
+                        list = object.GetNamedArray(L"list");
+                }
+            }
+            if (!list) return profiles;
+            for (auto const& value : list)
+            {
+                if (value.ValueType() != JsonValueType::Object) continue;
+                auto profile = value.GetObject();
+                if (profile.GetNamedBoolean(L"hidden", false)) continue;
+                std::wstring name{ profile.GetNamedString(L"name", L"") };
+                std::wstring guid{ profile.GetNamedString(L"guid", L"") };
+                if (name.empty() || guid.empty()) continue;
+                profiles.push_back({ std::move(name), std::move(guid) });
+            }
+            return profiles;
+        }
+    }
+
+    std::vector<TerminalProfile> TerminalProfiles()
+    {
+        static std::wstring cached_path;
+        static FILETIME cached_time{};
+        static std::vector<TerminalProfile> cached;
+        const auto path = terminal_settings_file();
+        if (path.empty()) return {};
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return {};
+        if (path == cached_path && ::CompareFileTime(&data.ftLastWriteTime, &cached_time) == 0) return cached;
+        try
+        {
+            cached = parse_profiles(read_utf8(path));
+        }
+        catch (...)
+        {
+            cached.clear();
+        }
+        cached_path = path;
+        cached_time = data.ftLastWriteTime;
+        return cached;
+    }
+
+    void OpenTerminal(std::wstring const& folder, std::wstring const& profile)
+    {
+        const auto args = ::dora::core::terminal_arguments(folder, profile);
         const auto wt = reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr, nullptr, L"wt.exe", args.c_str(), nullptr, SW_SHOWNORMAL));
         if (wt <= 32) ::ShellExecuteW(nullptr, nullptr, L"powershell.exe", L"-NoLogo", folder.c_str(), SW_SHOWNORMAL);
     }

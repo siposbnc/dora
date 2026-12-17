@@ -49,6 +49,9 @@
     <ClInclude Include="include\dora\core\watcher.h" />
     <ClInclude Include="include\dora\core\undo.h" />
     <ClInclude Include="include\dora\core\folder_size.h" />
+    <ClInclude Include="include\dora\core\command_match.h" />
+    <ClInclude Include="include\dora\core\terminal.h" />
+    <ClInclude Include="include\dora\core\windows_search.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\enumerate.cpp" />
@@ -62,6 +65,9 @@
     <ClCompile Include="src\watcher.cpp" />
     <ClCompile Include="src\undo.cpp" />
     <ClCompile Include="src\folder_size.cpp" />
+    <ClCompile Include="src\command_match.cpp" />
+    <ClCompile Include="src\terminal.cpp" />
+    <ClCompile Include="src\windows_search.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

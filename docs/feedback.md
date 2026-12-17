@@ -24,3 +24,11 @@
 - Near-full drives should be red, not yellow.
   - Done: a new `danger` colour (design system token) for drives over 90% full.
 
+### Command palette, content search, Open in Terminal (2026-12-17)
+- Command palette (MVP.md, keyboard).
+  - Done: Ctrl+Shift+P opens a list of every command (the same ones as Settings > Shortcuts, plus Windows Terminal's profiles) at the top of the window. Type any letters of a command in order ("nt" finds New tab); Up/Down, Enter runs it, Esc closes. With nothing typed, the commands used last come first (remembered). Toggles say what they will do ("Hide hidden files" when they show). New commands that had no key before, so they can now be given one in Settings > Shortcuts: Search inside files, New text document, Open in Terminal, Show hidden files / protected system files / file extensions. Design system: CommandPalette.
+- Content search (MVP.md, search).
+  - Done: a second chip in the search box, Contents. With it on, Enter finds the files here and below whose text contains the words, through the Windows Search index (its syntax works: "exact phrase", OR, -word). Results show like a subfolder search. A folder Windows doesn't index says so instead of searching slowly. At most one chip is on; the search box is a little wider (360 px) to fit both. Design system: TextField.
+- Open in Terminal (MVP.md, shell integration).
+  - Done: it was already in the right-click menu on empty space (and More on a folder). New: when Windows Terminal has more than one profile, More > "Open in Terminal as" lists them (PowerShell, Command Prompt, Ubuntu...), and the palette has "Open in Terminal: <profile>". Folder names with a semicolon open correctly now. Design system: Menu.
+

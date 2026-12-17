@@ -57,7 +57,20 @@ namespace dora::app::shell
 
     // Empties the Recycle Bin (Windows asks first). Background thread; `done` afterwards.
     void EmptyRecycleBin(HWND owner, std::function<void()> done = {});
-    void OpenTerminal(std::wstring const& folder);
+
+    // Windows Terminal's profiles (PowerShell, Command Prompt, Ubuntu...), in its own order,
+    // hidden ones left out. Empty when Windows Terminal is not installed or its settings can't be
+    // read. Read from its settings file (again only when the file has changed). UI thread.
+    struct TerminalProfile
+    {
+        std::wstring name;
+        std::wstring guid; // "{...}"
+    };
+    std::vector<TerminalProfile> TerminalProfiles();
+
+    // Opens Windows Terminal in `folder`, with `profile` ("{guid}") or its default profile; without
+    // Windows Terminal, PowerShell.
+    void OpenTerminal(std::wstring const& folder, std::wstring const& profile = {});
 
     // Creates "New folder" / "New folder (2)"... or an empty file. Returns the name used, or
     // empty on failure. Blocking file I/O: call from a background thread.

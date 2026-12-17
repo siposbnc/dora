@@ -72,7 +72,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>shell32.lib;shlwapi.lib;netapi32.lib;mpr.lib;dbghelp.lib;advapi32.lib;cldapi.lib;ole32.lib;comctl32.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>shell32.lib;shlwapi.lib;netapi32.lib;mpr.lib;dbghelp.lib;advapi32.lib;cldapi.lib;ole32.lib;oleaut32.lib;comctl32.lib;gdi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -108,6 +108,7 @@
     <ClInclude Include="ThumbnailHost.h" />
     <ClInclude Include="PreviewHost.h" />
     <ClInclude Include="FolderSizes.h" />
+    <ClInclude Include="ContentSearch.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -135,6 +136,7 @@
     <ClCompile Include="ThumbnailHost.cpp" />
     <ClCompile Include="PreviewHost.cpp" />
     <ClCompile Include="FolderSizes.cpp" />
+    <ClCompile Include="ContentSearch.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>

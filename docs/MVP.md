@@ -80,7 +80,7 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
 
 - [M] ✅ Right-click menu: the full native shell context menu, including third-party entries
 - [S] ✅ Preview pane (native preview handlers, out of process, in the details panel) — 2026-12-17, to be tried
-- [S] "Open terminal here" (Windows Terminal profiles)
+- [S] ✅ "Open terminal here" (Windows Terminal profiles) — 2026-12-17, to be tried
 - [S] "Open in Dora" in Explorer's Windows 11 context menu (needs the MSIX package)
 - [L] Dora's own redesigned menu: common commands first, then the full menu
 - [L] Set as default folder handler (Win+E, "Open folder location"); final phase
@@ -91,14 +91,14 @@ Legend: **[M]** MVP · **[S]** soon after (v1.x) · **[L]** later
   — typing in the search box filters; typing in the list itself is type-ahead (next item), as in Explorer
 - [M] ✅ Type-ahead selection in the list (Explorer behaviour)
 - [M] ✅ Recursive name search under the current folder (wildcards, background, results stream in, cancellable)
-- [S] Content search via Windows Search where indexed
+- [S] ✅ Content search via Windows Search where indexed (the "Contents" chip) — 2026-12-17, to be tried
 - [L] Instant system-wide search from a background indexer (USN journal/MFT)
 
 ## 8. Keyboard
 
 - [M] ✅ Explorer shortcuts: Ctrl+T/W/Tab, Ctrl+L/Alt+D/F4, Alt+←/→/↑, F2, F5, Del, Shift+Del,
   Alt+Enter, Ctrl+Shift+N, Ctrl+A, Enter, Backspace (= up a folder)
-- [S] Command palette (Ctrl+Shift+P) with every command
+- [S] ✅ Command palette (Ctrl+Shift+P) with every command — 2026-12-17, to be tried
 - [S] User-remappable shortcuts
 
 ## 9. Settings & distribution

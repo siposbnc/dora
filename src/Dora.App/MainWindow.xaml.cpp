@@ -14,6 +14,8 @@
 #include "Diagnostics.h"
 #include "ThumbnailHost.h"
 #include "FolderSizes.h"
+#include "ContentSearch.h"
+#include "dora/core/command_match.h"
 #include <limits>
 
 #include <winternl.h>
@@ -177,6 +179,10 @@ namespace winrt::Dora::implementation
             case ERROR_HOST_UNREACHABLE:
             case ERROR_NETWORK_UNREACHABLE: return L"The network location isn't answering.";
             case ERROR_DIRECTORY: return L"That's a file, not a folder.";
+            case app::content_search::error_not_indexed:
+                return L"Windows Search doesn't index this folder, so its files' contents can't be searched.";
+            case app::content_search::error_no_service:
+                return L"Windows Search isn't available, so files' contents can't be searched.";
             default: break;
             }
             wchar_t* buffer = nullptr;
@@ -1167,6 +1173,7 @@ namespace winrt::Dora::implementation
         tab.watcher.reset(); // stop watching the folder we are leaving
         tab.filter.clear();
         tab.search.clear();
+        tab.contents = false;
         FilterBox().Text(L"");
         tab.path = std::move(path);
         tab.select_after_load = std::move(select_name);
@@ -1272,6 +1279,7 @@ namespace winrt::Dora::implementation
         const auto start = tab->load_start;
         const bool silent = tab->silent;
         const auto search = tab->search;
+        const bool contents = tab->contents;
         core::EnumerateOptions options;
         options.include_hidden = m_showHidden;
         options.include_system = m_showSystem;
@@ -1323,6 +1331,8 @@ namespace winrt::Dora::implementation
             result.cancelled = stop.stop_requested();
         }
         else if (search.empty()) result = core::enumerate_directory(path, options, stop, on_batch);
+        else if (contents)
+            result = app::content_search::Run(path, search, options.include_hidden, options.include_system, stop, on_batch);
         else
         {
             core::SearchOptions search_options;
@@ -1368,7 +1378,8 @@ namespace winrt::Dora::implementation
         const auto shown = clock::now();
         if (tab->error == 0 && search.empty() && !app::places::is_virtual(path)) self->WatchTab(tab);
         if (!search.empty() && snapshot->empty() && tab->error == 0 && tab == self->m_active)
-            self->ShowMessage(L"Nothing found for \u201C" + search + L"\u201D here or below.");
+            self->ShowMessage(contents ? L"No file here or below contains \u201C" + search + L"\u201D."
+                                       : L"Nothing found for \u201C" + search + L"\u201D here or below.");
 
         if (silent)
         {
@@ -1541,7 +1552,8 @@ namespace winrt::Dora::implementation
     {
         auto& tab = *m_active;
         FilterBox().Text(tab.search.empty() ? tab.filter : tab.search);
-        SubfoldersToggle().IsChecked(!tab.search.empty());
+        SubfoldersToggle().IsChecked(!tab.search.empty() && !tab.contents);
+        ContentsToggle().IsChecked(!tab.search.empty() && tab.contents);
         m_source->SetShowExtensions(m_showExtensions);
         m_source->Reset(VisibleEntries(tab), tab.path);
         UpdateHeader();
@@ -2673,7 +2685,7 @@ namespace winrt::Dora::implementation
         if (const auto redo = app::shell::NextRedo(); !redo.empty())
             add(items, redo.c_str(), L"\uE7A6", KeysText(L"file.redo").c_str(), [](MainWindow& w) { app::shell::Redo(w.m_hwnd); });
         items.Append(MenuFlyoutSeparator{});
-        add(items, L"Open in Terminal", L"\uE756", nullptr, [folder](MainWindow&) { app::shell::OpenTerminal(folder); });
+        add(items, L"Open in Terminal", L"\uE756", KeysText(L"folder.terminal").c_str(), [folder](MainWindow&) { app::shell::OpenTerminal(folder); });
         add(items, L"Copy path", L"\uE71B", nullptr, [folder](MainWindow&) {
             Windows::ApplicationModel::DataTransfer::DataPackage package;
             package.SetText(folder);
@@ -2684,6 +2696,16 @@ namespace winrt::Dora::implementation
         more.Text(L"More");
         add(more.Items(), L"New text document", nullptr, nullptr, [](MainWindow& w) { w.CreateNewItem(false); });
         if (!IsPinned(folder)) add(more.Items(), L"Pin this folder", nullptr, nullptr, [folder](MainWindow& w) { w.SetPinned(folder, true); });
+        // Windows Terminal's other profiles (design system: Menu).
+        if (const auto profiles = app::shell::TerminalProfiles(); profiles.size() > 1)
+        {
+            MenuFlyoutSubItem terminal;
+            terminal.Text(L"Open in Terminal as");
+            for (auto const& profile : profiles)
+                add(terminal.Items(), profile.name.c_str(), nullptr, nullptr,
+                    [folder, guid = profile.guid](MainWindow&) { app::shell::OpenTerminal(folder, guid); });
+            more.Items().Append(terminal);
+        }
         add(more.Items(), L"Properties", nullptr, nullptr, [folder](MainWindow& w) {
             // Properties of the folder itself: ask its parent for the "properties" verb.
             const auto parent = parent_of(folder);
@@ -3824,8 +3846,8 @@ namespace winrt::Dora::implementation
     {
         if (!m_active) return;
         std::wstring text{ FilterBox().Text() };
-        // With "Subfolders" on, typing only edits the query; Enter runs the search.
-        if (SubfoldersToggle().IsChecked().Value()) return;
+        // With "Subfolders" or "Contents" on, typing only edits the query; Enter runs the search.
+        if (SubfoldersToggle().IsChecked().Value() || ContentsToggle().IsChecked().Value()) return;
         if (!m_active->search.empty()) return;
         if (text == m_active->filter) return;
         m_active->filter = std::move(text);
@@ -3858,9 +3880,10 @@ namespace winrt::Dora::implementation
         const bool compact = width > 0 && width < 700;
         const bool in_use = pane.FilterBox.FocusState() != FocusState::Unfocused || !pane.FilterBox.Text().empty();
         const bool icon_only = compact && !in_use;
-        pane.SearchArea.Width(icon_only ? 36 : compact ? 200 : 300);
+        pane.SearchArea.Width(icon_only ? 36 : compact ? 200 : 360);
         pane.SearchArea.Padding(icon_only ? ThicknessHelper::FromLengths(10, 0, 0, 0) : ThicknessHelper::FromLengths(11, 0, 3, 0));
         pane.SubfoldersToggle.Visibility(compact ? Visibility::Collapsed : Visibility::Visible);
+        pane.ContentsToggle.Visibility(compact ? Visibility::Collapsed : Visibility::Visible);
         ToolTipService::SetToolTip(pane.SearchArea, icon_only ? box_value(L"Search (Ctrl+F)") : nullptr);
     }
 
@@ -3883,10 +3906,10 @@ namespace winrt::Dora::implementation
             args.Handled(true);
             break;
         case VirtualKey::Enter:
-            if (SubfoldersToggle().IsChecked().Value())
+            if (SubfoldersToggle().IsChecked().Value() || ContentsToggle().IsChecked().Value())
             {
                 std::wstring pattern{ FilterBox().Text() };
-                if (!pattern.empty()) StartSearch(std::move(pattern));
+                if (!pattern.empty()) StartSearch(std::move(pattern), ContentsToggle().IsChecked().Value());
             }
             else
             {
@@ -3904,17 +3927,22 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::OnSubfoldersToggled(IInspectable const&, RoutedEventArgs const&)
+    void MainWindow::OnSubfoldersToggled(IInspectable const&, RoutedEventArgs const&) { OnSearchChip(false); }
+    void MainWindow::OnContentsToggled(IInspectable const&, RoutedEventArgs const&) { OnSearchChip(true); }
+
+    void MainWindow::OnSearchChip(bool contents)
     {
         if (!m_active) return;
-        const bool on = SubfoldersToggle().IsChecked().Value();
+        auto clicked = contents ? ContentsToggle() : SubfoldersToggle();
+        const bool on = clicked.IsChecked().Value();
         std::wstring text{ FilterBox().Text() };
         if (on)
         {
-            // Switch from filtering to searching below this folder.
+            // Switch from filtering (or the other kind of search) to searching below this folder.
+            (contents ? SubfoldersToggle() : ContentsToggle()).IsChecked(false);
             m_active->filter.clear();
             ApplyFilter();
-            if (!text.empty()) StartSearch(std::move(text));
+            if (!text.empty()) StartSearch(std::move(text), contents);
             else FilterBox().Focus(FocusState::Programmatic);
         }
         else
@@ -3925,19 +3953,21 @@ namespace winrt::Dora::implementation
         }
     }
 
-    void MainWindow::StartSearch(std::wstring pattern)
+    void MainWindow::StartSearch(std::wstring pattern, bool contents)
     {
         if (!m_active) return;
         if (InPlace())
         {
             // Nothing below these to search: filter what is shown instead.
             SubfoldersToggle().IsChecked(false);
+            ContentsToggle().IsChecked(false);
             m_active->filter = std::move(pattern);
             ApplyFilter();
             return;
         }
         m_active->watcher.reset(); // results do not live-update
         m_active->search = std::move(pattern);
+        m_active->contents = contents;
         m_active->filter.clear();
         m_active->stale = true;
         List().Opacity(0.4);
@@ -3949,7 +3979,9 @@ namespace winrt::Dora::implementation
     {
         if (!m_active || m_active->search.empty()) return;
         m_active->search.clear();
+        m_active->contents = false;
         SubfoldersToggle().IsChecked(false);
+        ContentsToggle().IsChecked(false);
         StartLoad(m_active); // back to the plain folder listing
     }
 
@@ -5949,6 +5981,7 @@ namespace winrt::Dora::implementation
         pane.FilterBox.GotFocus({ this, &MainWindow::OnFilterGotFocus });
         pane.FilterBox.LostFocus({ this, &MainWindow::OnFilterLostFocus });
         pane.SubfoldersToggle.Click({ this, &MainWindow::OnSubfoldersToggled });
+        pane.ContentsToggle.Click({ this, &MainWindow::OnContentsToggled });
         pane.SearchArea.Tapped([this, id](auto&&, auto&&) {
             if (auto* p = PaneById(id); p && p->FilterBox.FocusState() == FocusState::Unfocused)
             {
@@ -6589,6 +6622,13 @@ namespace winrt::Dora::implementation
             w.FilterBox().Focus(FocusState::Programmatic);
             w.FilterBox().SelectAll();
         });
+        add(L"nav.contents", L"Search inside files", L"NAVIGATION", false, {}, [](MainWindow& w) {
+            if (!w.m_active) return;
+            w.ContentsToggle().IsChecked(true);
+            w.OnSearchChip(true); // searches at once when there is text, else waits for it
+            w.FilterBox().Focus(FocusState::Programmatic);
+            w.FilterBox().SelectAll();
+        });
 
         add(L"tab.new", L"New tab", L"TABS", false, { key('T', ctrl) }, [](MainWindow& w) { w.AddTab(known_folder(FOLDERID_Profile), {}, true); });
         add(L"tab.close", L"Close tab", L"TABS", false, { key('W', ctrl), key(VK_F4, ctrl) }, [](MainWindow& w) { w.CloseTab(w.m_active); });
@@ -6624,6 +6664,7 @@ namespace winrt::Dora::implementation
             if (w.List().SelectedRanges().Size() > 0) w.BeginRename(w.List().SelectedIndex());
         });
         add(L"file.newFolder", L"New folder", L"FILES", false, { key('N', ctrl | shift) }, [](MainWindow& w) { w.CreateNewItem(true); });
+        add(L"file.newTextFile", L"New text document", L"FILES", false, {}, [](MainWindow& w) { w.CreateNewItem(false); });
         add(L"file.undo", L"Undo", L"FILES", false, { key('Z', ctrl) }, [](MainWindow& w) {
             w.StopLivePreview(w.P());
             app::shell::Undo(w.m_hwnd);
@@ -6638,12 +6679,26 @@ namespace winrt::Dora::implementation
                 w.ShowProperties();
         });
 
+        add(L"folder.terminal", L"Open in Terminal", L"FOLDER", false, {}, [](MainWindow& w) {
+            if (w.m_active && !w.InPlace() && !w.m_active->path.empty()) app::shell::OpenTerminal(w.m_active->path);
+        });
+
         add(L"view.details", L"Details view", L"VIEW", false, { key('6', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(0); });
         add(L"view.columns", L"Columns view", L"VIEW", false, { key('5', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(1); });
         add(L"view.icons", L"Icons view", L"VIEW", false, { key('3', ctrl | shift) }, [](MainWindow& w) { w.SetViewMode(2); });
         add(L"view.bigger", L"Bigger (zoom in)", L"VIEW", false, { key(VK_OEM_PLUS, ctrl), key(VK_ADD, ctrl) }, [](MainWindow& w) { w.ZoomBy(1); });
         add(L"view.smaller", L"Smaller (zoom out)", L"VIEW", false, { key(VK_OEM_MINUS, ctrl), key(VK_SUBTRACT, ctrl) }, [](MainWindow& w) { w.ZoomBy(-1); });
         add(L"view.detailsPanel", L"Details panel", L"VIEW", false, { key('P', alt | shift) }, [](MainWindow& w) { w.ToggleDetailsPanel(); });
+        add(L"view.hidden", L"Show hidden files", L"VIEW", false, {}, [](MainWindow& w) {
+            w.ApplyViewOptions(!w.m_showHidden, w.m_showSystem, w.m_showExtensions);
+        });
+        add(L"view.system", L"Show protected system files", L"VIEW", false, {}, [](MainWindow& w) {
+            w.ApplyViewOptions(w.m_showHidden, !w.m_showSystem, w.m_showExtensions);
+        });
+        add(L"view.extensions", L"Show file extensions", L"VIEW", false, {}, [](MainWindow& w) {
+            w.ApplyViewOptions(w.m_showHidden, w.m_showSystem, !w.m_showExtensions);
+        });
+        add(L"app.palette", L"Command palette", L"VIEW", false, { key('P', ctrl | shift) }, [](MainWindow& w) { w.TogglePalette(); });
         add(L"app.settings", L"Settings", L"VIEW", false, { key(VK_OEM_COMMA, ctrl) }, [](MainWindow& w) { w.OpenSettings(); });
 
         m_keymap = core::Keymap{ std::move(defaults) };
@@ -6651,6 +6706,17 @@ namespace winrt::Dora::implementation
         {
             if (auto saved = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"shortcuts"))
                 m_keymap.apply_changes(unbox_value<hstring>(saved).c_str());
+            if (auto saved = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"paletteRecent"))
+            {
+                const std::wstring text{ unbox_value<hstring>(saved) };
+                for (std::size_t start = 0; start < text.size();)
+                {
+                    auto end = text.find(L';', start);
+                    if (end == std::wstring::npos) end = text.size();
+                    if (end > start) m_paletteRecent.push_back(text.substr(start, end - start));
+                    start = end + 1;
+                }
+            }
         }
         catch (...)
         {
@@ -6807,5 +6873,276 @@ namespace winrt::Dora::implementation
         ToolTipService::SetToolTip(pane.PathArea, tip(L"Click to type a path", L"nav.path"));
         const auto find = KeysText(L"nav.find");
         pane.FilterBox.PlaceholderText(find.empty() ? L"Search" : L"Search   " + find);
+    }
+
+    // ---- command palette (design system: CommandPalette) -------------------------------------------
+    //
+    // Every command from BuildCommands (so the same labels and keys as Settings > Shortcuts), plus
+    // Windows Terminal's profiles. Opens at the top centre; the chosen command runs once it has
+    // closed and the keys are back where they were.
+
+    void MainWindow::TogglePalette()
+    {
+        if (PaletteFlyout().IsOpen())
+        {
+            PaletteFlyout().Hide();
+            return;
+        }
+        if (m_dialogOpen) return;
+        m_paletteReturn = Input::FocusManager::GetFocusedElement(Root().XamlRoot()).try_as<Control>();
+        m_palettePending = nullptr;
+        m_paletteEntries.clear();
+        auto group_title = [](std::wstring text) {
+            for (std::size_t i = 1; i < text.size(); ++i) text[i] = static_cast<wchar_t>(::towlower(text[i]));
+            return text;
+        };
+        for (auto const& command : m_commands)
+        {
+            if (command.id == L"app.palette") continue;
+            std::wstring label = command.label;
+            // Toggles say what they will do now.
+            if ((command.id == L"view.hidden" && m_showHidden) || (command.id == L"view.system" && m_showSystem) ||
+                (command.id == L"view.extensions" && m_showExtensions))
+                label.replace(0, 4, L"Hide");
+            m_paletteEntries.push_back({ command.id, std::move(label), group_title(command.group), KeysText(command.id.c_str()), command.run });
+        }
+        if (m_active && !InPlace() && !m_active->path.empty())
+        {
+            if (const auto profiles = app::shell::TerminalProfiles(); profiles.size() > 1)
+            {
+                for (auto const& profile : profiles)
+                {
+                    m_paletteEntries.push_back({ L"terminal:" + profile.guid, L"Open in Terminal: " + profile.name, L"Folder", {},
+                                                 [weak = get_weak(), guid = profile.guid]() {
+                                                     auto self = weak.get();
+                                                     if (self && self->m_active && !self->InPlace())
+                                                         app::shell::OpenTerminal(self->m_active->path, guid);
+                                                 } });
+                }
+            }
+        }
+        PaletteBox().Text(L"");
+        FillPalette();
+        const double window_width = Root().ActualWidth();
+        PalettePanel().Width(std::clamp(window_width - 48, 200.0, 560.0));
+        Primitives::FlyoutShowOptions options;
+        options.Position(Windows::Foundation::Point{ static_cast<float>(window_width / 2), 64.0f });
+        options.Placement(Primitives::FlyoutPlacementMode::Bottom);
+        PaletteFlyout().ShowAt(Root(), options);
+    }
+
+    void MainWindow::OnPaletteOpened(IInspectable const&, IInspectable const&)
+    {
+        PaletteBox().Focus(FocusState::Programmatic);
+    }
+
+    void MainWindow::OnPaletteClosed(IInspectable const&, IInspectable const&)
+    {
+        auto run = std::exchange(m_palettePending, nullptr);
+        if (auto back = std::exchange(m_paletteReturn, nullptr)) back.Focus(FocusState::Programmatic);
+        if (run)
+        {
+            m_dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [weak = get_weak(), run]() {
+                if (weak.get()) run();
+            });
+        }
+    }
+
+    void MainWindow::OnPaletteTextChanged(IInspectable const&, TextChangedEventArgs const&) { FillPalette(); }
+
+    void MainWindow::FillPalette()
+    {
+        const std::wstring query{ PaletteBox().Text() };
+        const bool typed = query.find_first_not_of(L' ') != std::wstring::npos;
+        struct Hit
+        {
+            std::size_t index;
+            int score;
+            std::vector<std::size_t> positions;
+        };
+        std::vector<Hit> hits;
+        for (std::size_t i = 0; i < m_paletteEntries.size(); ++i)
+        {
+            auto const& entry = m_paletteEntries[i];
+            if (!typed)
+            {
+                // Nothing typed: the commands used last first, then the rest in Settings order.
+                const auto recent = std::find(m_paletteRecent.begin(), m_paletteRecent.end(), entry.id);
+                hits.push_back({ i, recent == m_paletteRecent.end() ? 0 : 1000 - static_cast<int>(recent - m_paletteRecent.begin()), {} });
+            }
+            else if (auto match = core::command_match(entry.label, query))
+                hits.push_back({ i, match->score, std::move(match->positions) });
+            else if (auto by_group = core::command_match(entry.group + L" " + entry.label, query))
+                hits.push_back({ i, by_group->score - 400, {} });
+        }
+        std::stable_sort(hits.begin(), hits.end(), [](Hit const& a, Hit const& b) { return a.score > b.score; });
+
+        auto rows = PaletteRows().Children();
+        rows.Clear();
+        m_paletteShown.clear();
+        m_paletteIndex = -1;
+        for (auto const& hit : hits)
+        {
+            auto const& entry = m_paletteEntries[hit.index];
+            const int row_index = static_cast<int>(m_paletteShown.size());
+            m_paletteShown.push_back(hit.index);
+
+            Border row;
+            row.Height(32);
+            row.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+            row.Padding(ThicknessHelper::FromLengths(10, 0, 10, 0));
+            row.Background(dora_brush(L"DoraClearBrush"));
+            Grid grid;
+            ColumnDefinition label_column;
+            label_column.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            ColumnDefinition keys_column;
+            keys_column.Width(GridLengthHelper::Auto());
+            grid.ColumnDefinitions().Append(label_column);
+            grid.ColumnDefinitions().Append(keys_column);
+
+            StackPanel left;
+            left.Orientation(Orientation::Horizontal);
+            left.Spacing(8);
+            left.VerticalAlignment(VerticalAlignment::Center);
+            TextBlock label;
+            label.Foreground(dora_brush(L"DoraTextBrush"));
+            label.TextTrimming(TextTrimming::CharacterEllipsis);
+            // The letters that matched in semibold (as in the address suggestions).
+            std::wstring piece;
+            bool piece_bold = false;
+            auto flush = [&]() {
+                if (piece.empty()) return;
+                Documents::Run run;
+                run.Text(piece);
+                if (piece_bold) run.FontWeight(Microsoft::UI::Text::FontWeights::SemiBold());
+                label.Inlines().Append(run);
+                piece.clear();
+            };
+            std::size_t next_match = 0;
+            for (std::size_t c = 0; c < entry.label.size(); ++c)
+            {
+                const bool matched = next_match < hit.positions.size() && hit.positions[next_match] == c;
+                if (matched) ++next_match;
+                if (matched != piece_bold)
+                {
+                    flush();
+                    piece_bold = matched;
+                }
+                piece.push_back(entry.label[c]);
+            }
+            flush();
+            left.Children().Append(label);
+            TextBlock group;
+            group.Text(entry.group);
+            group.FontSize(12);
+            group.Foreground(dora_brush(L"DoraFaintBrush"));
+            group.VerticalAlignment(VerticalAlignment::Center);
+            left.Children().Append(group);
+            grid.Children().Append(left);
+
+            TextBlock keys;
+            keys.Text(entry.keys);
+            keys.FontSize(12);
+            keys.Foreground(dora_brush(L"DoraFaintBrush"));
+            keys.VerticalAlignment(VerticalAlignment::Center);
+            keys.Margin(ThicknessHelper::FromLengths(24, 0, 0, 0));
+            Grid::SetColumn(keys, 1);
+            grid.Children().Append(keys);
+            row.Child(grid);
+
+            row.PointerEntered([weak = get_weak(), row_index](auto&&, auto&&) {
+                if (auto self = weak.get()) self->HighlightPaletteRow(row_index, false);
+            });
+            row.Tapped([weak = get_weak(), row_index](auto&&, auto&&) {
+                if (auto self = weak.get()) self->RunPaletteRow(row_index);
+            });
+            rows.Append(row);
+        }
+        PaletteEmpty().Visibility(hits.empty() ? Visibility::Visible : Visibility::Collapsed);
+        PaletteScroll().Visibility(hits.empty() ? Visibility::Collapsed : Visibility::Visible);
+        PaletteScroll().ChangeView(nullptr, 0.0, nullptr, true);
+        HighlightPaletteRow(hits.empty() ? -1 : 0, false);
+    }
+
+    void MainWindow::HighlightPaletteRow(int index, bool scroll)
+    {
+        auto rows = PaletteRows().Children();
+        const int count = static_cast<int>(rows.Size());
+        if (m_paletteIndex >= 0 && m_paletteIndex < count) rows.GetAt(m_paletteIndex).as<Border>().Background(dora_brush(L"DoraClearBrush"));
+        m_paletteIndex = index;
+        if (index < 0 || index >= count) return;
+        rows.GetAt(index).as<Border>().Background(dora_brush(L"DoraOverlayHoverBrush"));
+        if (!scroll) return;
+        // Rows are 32 px with 2 px between them.
+        auto viewer = PaletteScroll();
+        const double top = index * 34.0, bottom = top + 32.0;
+        const double offset = viewer.VerticalOffset(), height = viewer.ViewportHeight();
+        if (top < offset) viewer.ChangeView(nullptr, top, nullptr, true);
+        else if (bottom > offset + height) viewer.ChangeView(nullptr, bottom - height, nullptr, true);
+    }
+
+    void MainWindow::RunPaletteRow(int index)
+    {
+        if (index < 0 || index >= static_cast<int>(m_paletteShown.size())) return;
+        auto const& entry = m_paletteEntries[m_paletteShown[index]];
+        m_palettePending = entry.run;
+        std::erase(m_paletteRecent, entry.id);
+        m_paletteRecent.insert(m_paletteRecent.begin(), entry.id);
+        if (m_paletteRecent.size() > 12) m_paletteRecent.resize(12);
+        try
+        {
+            std::wstring text;
+            for (auto const& id : m_paletteRecent) text += (text.empty() ? L"" : L";") + id;
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"paletteRecent", box_value(text));
+        }
+        catch (...)
+        {
+        }
+        PaletteFlyout().Hide();
+    }
+
+    void MainWindow::OnPaletteKeyDown(IInspectable const&, KeyRoutedEventArgs const& args)
+    {
+        using Windows::System::VirtualKey;
+        const int count = static_cast<int>(m_paletteShown.size());
+        switch (args.Key())
+        {
+        case VirtualKey::Down:
+            if (count) HighlightPaletteRow((m_paletteIndex + 1) % count, true);
+            break;
+        case VirtualKey::Up:
+            if (count) HighlightPaletteRow((m_paletteIndex - 1 + count) % count, true);
+            break;
+        case VirtualKey::PageDown:
+            if (count) HighlightPaletteRow(std::min(m_paletteIndex + 10, count - 1), true);
+            break;
+        case VirtualKey::PageUp:
+            if (count) HighlightPaletteRow(std::max(m_paletteIndex - 10, 0), true);
+            break;
+        case VirtualKey::Enter:
+            RunPaletteRow(m_paletteIndex);
+            break;
+        case VirtualKey::Escape:
+            PaletteFlyout().Hide();
+            break;
+        default:
+        {
+            // The palette's own keys close it again (the window's key handler does not see keys here).
+            std::uint32_t modifiers = 0;
+            if (::GetKeyState(VK_CONTROL) < 0) modifiers |= core::KeyChord::Ctrl;
+            if (::GetKeyState(VK_SHIFT) < 0) modifiers |= core::KeyChord::Shift;
+            if (::GetKeyState(VK_MENU) < 0) modifiers |= core::KeyChord::Alt;
+            if (modifiers & (core::KeyChord::Ctrl | core::KeyChord::Alt))
+            {
+                if (auto id = m_keymap.command_for({ static_cast<std::uint32_t>(args.Key()), modifiers }); id && *id == L"app.palette")
+                {
+                    PaletteFlyout().Hide();
+                    break;
+                }
+            }
+            return; // typing
+        }
+        }
+        args.Handled(true);
     }
 }
