@@ -555,6 +555,9 @@ namespace winrt::Dora::implementation
         void ApplyViewOptions(bool hidden, bool system, bool extensions);
         std::wstring StartLocation() const;
         fire_and_forget OpenSettings();
+        fire_and_forget OpenBatchRename(); // several items selected (design system: BatchRename)
+        fire_and_forget ShowProblems(std::wstring title, std::wstring text); // a plain message with OK
+        std::int64_t SelectedCount();
         fire_and_forget SuggestPathsAsync(std::wstring text, bool navigate_to_best);
         void ShowPathBox();
         void HidePathBox();

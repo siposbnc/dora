@@ -17,6 +17,8 @@
 #include "ContentSearch.h"
 #include "dora/core/command_match.h"
 #include "dora/core/folder_views.h"
+#include "dora/core/batch_rename.h"
+#include "dora/core/transfer.h"
 #include <limits>
 
 #include <winternl.h>
@@ -2624,6 +2626,8 @@ namespace winrt::Dora::implementation
         add(items, L"Delete", L"\uE74D", KeysText(L"file.delete").c_str(), [](MainWindow& w) { w.DeleteSelection(false); });
         if (single)
             add(items, L"Rename", L"\uE8AC", KeysText(L"file.rename").c_str(), [](MainWindow& w) { w.BeginRename(w.List().SelectedIndex()); });
+        else if (picked.size() > 1)
+            add(items, L"Rename\u2026", L"\uE8AC", KeysText(L"file.rename").c_str(), [](MainWindow& w) { w.OpenBatchRename(); });
         items.Append(MenuFlyoutSeparator{});
         add(items, L"Copy path", L"\uE71B", KeysText(L"file.copyPath").c_str(), [](MainWindow& w) { w.CopyPaths(false); });
         if (single_folder)
@@ -4887,7 +4891,8 @@ namespace winrt::Dora::implementation
 
     void MainWindow::OnRenameAccelerator(Accelerator const&, AcceleratorArgs const& args)
     {
-        if (List().SelectedRanges().Size() > 0) BeginRename(List().SelectedIndex());
+        if (SelectedCount() > 1 && !InPlace()) OpenBatchRename();
+        else if (List().SelectedRanges().Size() > 0) BeginRename(List().SelectedIndex());
         args.Handled(true);
     }
 
@@ -5177,6 +5182,390 @@ namespace winrt::Dora::implementation
     }
 
     void MainWindow::OnSettingsClick(IInspectable const&, RoutedEventArgs const&) { OpenSettings(); }
+
+    std::int64_t MainWindow::SelectedCount()
+    {
+        std::int64_t count = 0;
+        for (auto const& range : List().SelectedRanges()) count += static_cast<std::int64_t>(range.Length());
+        return count;
+    }
+
+    namespace
+    {
+        // Why a file action failed, in a few words (design system: Writing).
+        std::wstring failure_reason(std::uint32_t error)
+        {
+            switch (error)
+            {
+            case ERROR_ACCESS_DENIED: return L"Access denied";
+            case ERROR_SHARING_VIOLATION:
+            case ERROR_LOCK_VIOLATION:
+            case ERROR_USER_MAPPED_FILE: return L"In use by another app";
+            case ERROR_DISK_FULL:
+            case ERROR_HANDLE_DISK_FULL: return L"Disk full";
+            case ERROR_FILE_NOT_FOUND:
+            case ERROR_PATH_NOT_FOUND: return L"Not there any more";
+            case ERROR_ALREADY_EXISTS:
+            case ERROR_FILE_EXISTS: return L"Already exists";
+            case ERROR_FILENAME_EXCED_RANGE: return L"Path too long";
+            case ERROR_WRITE_PROTECT: return L"The disk is write-protected";
+            case ERROR_NOT_READY: return L"The drive isn't ready";
+            case ERROR_BAD_NETPATH:
+            case ERROR_NETNAME_DELETED:
+            case ERROR_UNEXP_NET_ERR: return L"The network location isn't answering";
+            case ERROR_INVALID_NAME: return L"Not a valid name";
+            case core::transfer_error_into_itself: return L"Can't go inside itself";
+            case core::transfer_error_mismatch: return L"Copy didn't match";
+            case core::transfer_error_folder_link: return L"Folder link (junction)";
+            case core::transfer_error_type_clash: return L"A file and a folder share the name";
+            default: break;
+            }
+            wchar_t* text = nullptr;
+            ::FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, error, 0,
+                             reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+            std::wstring reason = text ? text : L"";
+            if (text) ::LocalFree(text);
+            while (!reason.empty() && (reason.back() == L'\n' || reason.back() == L'\r' || reason.back() == L'.' || reason.back() == L' '))
+                reason.pop_back();
+            return reason.empty() ? L"Error " + std::to_wstring(error) : reason;
+        }
+
+        std::wstring rename_problem_text(core::RenameProblem problem)
+        {
+            switch (problem)
+            {
+            case core::RenameProblem::Empty: return L"Empty";
+            case core::RenameProblem::InvalidCharacter: return L"Can't contain \\ / : * ? \" < > |";
+            case core::RenameProblem::TrailingSpaceOrDot: return L"Ends with a space or dot";
+            case core::RenameProblem::Reserved: return L"Reserved by Windows";
+            case core::RenameProblem::TooLong: return L"Too long";
+            case core::RenameProblem::Duplicate: return L"Same as another";
+            case core::RenameProblem::Exists: return L"Already exists";
+            default: return {};
+            }
+        }
+
+        std::wstring upper_text(std::wstring text)
+        {
+            if (!text.empty()) ::CharUpperBuffW(text.data(), static_cast<DWORD>(text.size()));
+            return text;
+        }
+    }
+
+    fire_and_forget MainWindow::ShowProblems(std::wstring title, std::wstring text)
+    {
+        if (m_dialogOpen) co_return;
+        auto weak = get_weak();
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.RequestedTheme(Root().ActualTheme());
+        dialog.Title(box_value(title));
+        TextBlock body;
+        body.Text(text);
+        body.TextWrapping(TextWrapping::Wrap);
+        body.MaxWidth(480);
+        dialog.Content(body);
+        dialog.CloseButtonText(L"OK");
+        m_dialogOpen = true;
+        co_await dialog.ShowAsync();
+        if (auto self = weak.get()) self->m_dialogOpen = false;
+    }
+
+    fire_and_forget MainWindow::OpenBatchRename()
+    {
+        if (!m_active || InPlace() || m_dialogOpen) co_return;
+        const auto picked = SelectedEntries();
+        if (picked.size() < 2) co_return;
+        auto weak = get_weak();
+        const std::wstring folder = m_active->path;
+
+        // The selected items in the order the list shows them, and the names that stay.
+        auto items = std::make_shared<std::vector<core::RenameItem>>();
+        std::unordered_set<std::wstring> chosen;
+        for (auto const& e : picked)
+        {
+            items->push_back(core::RenameItem{ e.name, e.is_directory() });
+            chosen.insert(upper_text(e.name));
+        }
+        auto others = std::make_shared<std::vector<std::wstring>>();
+        if (m_active->entries)
+        {
+            for (auto const& e : *m_active->entries)
+            {
+                if (!chosen.contains(upper_text(e.name))) others->push_back(e.name);
+            }
+        }
+
+        ContentDialog dialog;
+        dialog.XamlRoot(Root().XamlRoot());
+        dialog.RequestedTheme(Root().ActualTheme());
+        dialog.Title(box_value(L"Rename " + std::to_wstring(items->size()) + L" items"));
+        dialog.PrimaryButtonText(L"Rename");
+        dialog.CloseButtonText(L"Cancel");
+        dialog.DefaultButton(ContentDialogButton::Primary);
+
+        StackPanel panel;
+        panel.Spacing(12);
+        panel.Width(500);
+
+        // Mode chips, like the search box's (on: accent fill and text).
+        auto chip = [](wchar_t const* text) {
+            Button b;
+            b.Style(app_resource<Style>(L"DoraQuietButton"));
+            b.Content(box_value(text));
+            b.Height(28);
+            b.FontSize(12);
+            b.Padding(ThicknessHelper::FromLengths(8, 0, 8, 0));
+            b.CornerRadius(CornerRadiusHelper::FromUniformRadius(7));
+            return b;
+        };
+        auto replace_chip = chip(L"Replace text");
+        auto number_chip = chip(L"Number them");
+        StackPanel chips;
+        chips.Orientation(Orientation::Horizontal);
+        chips.Spacing(4);
+        chips.Children().Append(replace_chip);
+        chips.Children().Append(number_chip);
+        panel.Children().Append(chips);
+
+        auto field = [](wchar_t const* placeholder) {
+            TextBox box;
+            box.PlaceholderText(placeholder);
+            box.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
+            return box;
+        };
+        // Label column (110) and fields, as in the design.
+        auto form = [](std::vector<std::pair<wchar_t const*, FrameworkElement>> const& rows) {
+            Grid grid;
+            grid.RowSpacing(8);
+            grid.ColumnSpacing(12);
+            ColumnDefinition labels;
+            labels.Width(GridLengthHelper::FromPixels(110));
+            ColumnDefinition fields;
+            fields.Width(GridLengthHelper::FromValueAndType(1, GridUnitType::Star));
+            grid.ColumnDefinitions().Append(labels);
+            grid.ColumnDefinitions().Append(fields);
+            for (std::int32_t i = 0; i < static_cast<std::int32_t>(rows.size()); ++i)
+            {
+                grid.RowDefinitions().Append(RowDefinition{});
+                TextBlock label;
+                label.Text(rows[i].first);
+                label.VerticalAlignment(VerticalAlignment::Center);
+                label.Foreground(dora_brush(L"DoraMutedBrush"));
+                Grid::SetRow(label, i);
+                Grid::SetRow(rows[i].second, i);
+                Grid::SetColumn(rows[i].second, 1);
+                grid.Children().Append(label);
+                grid.Children().Append(rows[i].second);
+            }
+            return grid;
+        };
+
+        // Replace text
+        auto find_box = field(L"");
+        auto with_box = field(L"");
+        StackPanel replace_panel;
+        replace_panel.Spacing(8);
+        replace_panel.Children().Append(form({ { L"Find", find_box }, { L"Replace with", with_box } }));
+        StackPanel options;
+        options.Orientation(Orientation::Horizontal);
+        options.Spacing(20);
+        options.Margin(ThicknessHelper::FromLengths(122, 0, 0, 0));
+        auto option = [&](wchar_t const* text) {
+            CheckBox box;
+            box.Content(box_value(text));
+            box.MinWidth(0);
+            options.Children().Append(box);
+            return box;
+        };
+        auto match_case = option(L"Match case");
+        auto regex = option(L"Regular expression");
+        auto include_ext = option(L"Include extension");
+        replace_panel.Children().Append(options);
+        TextBlock pattern_error;
+        pattern_error.Text(L"That pattern isn't valid");
+        pattern_error.FontSize(12);
+        pattern_error.Foreground(dora_brush(L"DoraDangerBrush"));
+        pattern_error.Margin(ThicknessHelper::FromLengths(122, 0, 0, 0));
+        pattern_error.Visibility(Visibility::Collapsed);
+        replace_panel.Children().Append(pattern_error);
+        panel.Children().Append(replace_panel);
+
+        // Number them
+        auto name_box = field(L"Holiday {n}");
+        auto start_box = field(L"");
+        start_box.Text(L"1");
+        start_box.Width(80);
+        start_box.HorizontalAlignment(HorizontalAlignment::Left);
+        StackPanel number_panel;
+        number_panel.Spacing(8);
+        number_panel.Children().Append(form({ { L"Name", name_box }, { L"Start at", start_box } }));
+        TextBlock number_note;
+        number_note.Text(L"{n} is where the number goes; without it the number goes at the end. Extensions stay.");
+        number_note.FontSize(12);
+        number_note.TextWrapping(TextWrapping::Wrap);
+        number_note.Foreground(dora_brush(L"DoraFaintBrush"));
+        number_note.Margin(ThicknessHelper::FromLengths(122, 0, 0, 0));
+        number_panel.Children().Append(number_note);
+        panel.Children().Append(number_panel);
+
+        // The preview: old -> new, problems at the right.
+        StackPanel rows;
+        ScrollViewer rows_scroll;
+        rows_scroll.MaxHeight(240);
+        rows_scroll.Content(rows);
+        Border rows_border;
+        rows_border.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        rows_border.BorderBrush(dora_brush(L"DoraOverlayBorderBrush"));
+        rows_border.CornerRadius(CornerRadiusHelper::FromUniformRadius(9));
+        rows_border.Padding(ThicknessHelper::FromLengths(0, 4, 0, 4));
+        rows_border.Child(rows_scroll);
+        panel.Children().Append(rows_border);
+        TextBlock summary;
+        summary.FontSize(12);
+        summary.Foreground(dora_brush(L"DoraFaintBrush"));
+        panel.Children().Append(summary);
+        dialog.Content(panel);
+
+        std::int32_t saved_mode = 0;
+        try
+        {
+            if (auto v = Windows::Storage::ApplicationData::Current().LocalSettings().Values().TryLookup(L"batchRenameMode"))
+                saved_mode = std::clamp(unbox_value<std::int32_t>(v), 0, 1);
+        }
+        catch (...)
+        {
+        }
+        auto mode = std::make_shared<std::int32_t>(saved_mode);
+        auto last = std::make_shared<core::RenamePreviewResult>();
+        auto refresh = std::make_shared<std::function<void()>>();
+        *refresh = [=]() {
+            const bool numbering = *mode == 1;
+            replace_panel.Visibility(numbering ? Visibility::Collapsed : Visibility::Visible);
+            number_panel.Visibility(numbering ? Visibility::Visible : Visibility::Collapsed);
+            for (auto const& [button, on] : { std::pair{ replace_chip, !numbering }, std::pair{ number_chip, numbering } })
+            {
+                button.Background(dora_brush(on ? L"DoraAccentFillBrush" : L"DoraClearBrush"));
+                button.Foreground(dora_brush(on ? L"DoraAccentBrush" : L"DoraMutedBrush"));
+            }
+
+            core::RenameRule rule;
+            rule.mode = numbering ? core::RenameMode::Number : core::RenameMode::Replace;
+            rule.find = find_box.Text();
+            rule.replace = with_box.Text();
+            rule.match_case = match_case.IsChecked().Value();
+            rule.regex = regex.IsChecked().Value();
+            rule.include_extension = include_ext.IsChecked().Value();
+            rule.pattern = name_box.Text();
+            std::int64_t start = 0;
+            bool digits = false;
+            for (auto c : std::wstring_view{ start_box.Text() })
+            {
+                if (c < L'0' || c > L'9' || start > 100000000) break;
+                start = start * 10 + (c - L'0');
+                digits = true;
+            }
+            rule.start = digits ? start : 1;
+            *last = core::preview_renames(*items, rule, *others);
+            auto const& result = *last;
+            pattern_error.Visibility(!numbering && result.pattern_error ? Visibility::Visible : Visibility::Collapsed);
+
+            rows.Children().Clear();
+            constexpr std::size_t shown_rows = 300;
+            for (std::size_t i = 0; i < result.rows.size() && i < shown_rows; ++i)
+            {
+                auto const& r = result.rows[i];
+                const bool same = !r.changed();
+                Grid line;
+                line.Height(30);
+                line.Padding(ThicknessHelper::FromLengths(12, 0, 12, 0));
+                line.ColumnSpacing(8);
+                for (auto width : { GridLengthHelper::FromValueAndType(1, GridUnitType::Star), GridLengthHelper::FromPixels(16),
+                                     GridLengthHelper::FromValueAndType(1, GridUnitType::Star), GridLengthHelper::Auto() })
+                {
+                    ColumnDefinition c;
+                    c.Width(width);
+                    line.ColumnDefinitions().Append(c);
+                }
+                auto cell = [&](std::wstring const& text, wchar_t const* brush, std::int32_t column, double size = 14) {
+                    TextBlock t;
+                    t.Text(text);
+                    t.FontSize(size);
+                    t.VerticalAlignment(VerticalAlignment::Center);
+                    t.TextTrimming(TextTrimming::CharacterEllipsis);
+                    t.Foreground(dora_brush(brush));
+                    Grid::SetColumn(t, column);
+                    line.Children().Append(t);
+                };
+                cell(r.old_name, same ? L"DoraFaintBrush" : L"DoraMutedBrush", 0);
+                cell(L"\u2192", L"DoraFaintBrush", 1);
+                cell(r.new_name, same ? L"DoraFaintBrush" : L"DoraTextBrush", 2);
+                if (r.problem != core::RenameProblem::None) cell(rename_problem_text(r.problem), L"DoraDangerBrush", 3, 12);
+                rows.Children().Append(line);
+            }
+            if (result.rows.size() > shown_rows)
+            {
+                TextBlock more;
+                more.Text(L"and " + std::to_wstring(result.rows.size() - shown_rows) + L" more");
+                more.FontSize(12);
+                more.Padding(ThicknessHelper::FromLengths(12, 6, 12, 6));
+                more.Foreground(dora_brush(L"DoraFaintBrush"));
+                rows.Children().Append(more);
+            }
+            std::wstring text = std::to_wstring(result.changes) + L" of " + std::to_wstring(result.rows.size()) + L" will change";
+            if (result.problems) text += L" \u00B7 " + std::to_wstring(result.problems) + (result.problems == 1 ? L" problem" : L" problems");
+            summary.Text(text);
+            dialog.IsPrimaryButtonEnabled(result.changes > 0 && result.problems == 0 && !result.pattern_error);
+        };
+        replace_chip.Click([mode, refresh, find_box](auto&&, auto&&) {
+            *mode = 0;
+            (*refresh)();
+            find_box.Focus(FocusState::Programmatic);
+        });
+        number_chip.Click([mode, refresh, name_box](auto&&, auto&&) {
+            *mode = 1;
+            (*refresh)();
+            name_box.Focus(FocusState::Programmatic);
+        });
+        for (auto const& box : { find_box, with_box, name_box, start_box })
+            box.TextChanged([refresh](auto&&, auto&&) { (*refresh)(); });
+        for (auto const& box : { match_case, regex, include_ext })
+        {
+            box.Checked([refresh](auto&&, auto&&) { (*refresh)(); });
+            box.Unchecked([refresh](auto&&, auto&&) { (*refresh)(); });
+        }
+        (*refresh)();
+        dialog.Opened([mode, find_box, name_box](auto&&, auto&&) {
+            if (*mode == 1) name_box.Focus(FocusState::Programmatic);
+            else find_box.Focus(FocusState::Programmatic);
+        });
+
+        m_dialogOpen = true;
+        const auto result = co_await dialog.ShowAsync();
+        auto self = weak.get();
+        if (!self) co_return;
+        self->m_dialogOpen = false;
+        try
+        {
+            Windows::Storage::ApplicationData::Current().LocalSettings().Values().Insert(L"batchRenameMode", box_value(*mode));
+        }
+        catch (...)
+        {
+        }
+        if (result != ContentDialogResult::Primary || last->changes == 0 || last->problems != 0 || last->pattern_error) co_return;
+        self->StopLivePreview(self->P()); // a previewed file can't be renamed while it is open
+        app::shell::RenameMany(folder, core::rename_steps(last->rows),
+                               [weak, dispatcher = self->m_dispatcher](std::vector<app::shell::RenameFailure> failures) {
+                                   if (failures.empty()) return;
+                                   std::wstring text;
+                                   for (std::size_t i = 0; i < failures.size() && i < 8; ++i)
+                                       text += failures[i].name + L": " + failure_reason(failures[i].error) + L"\n";
+                                   if (failures.size() > 8) text += L"and " + std::to_wstring(failures.size() - 8) + L" more\n";
+                                   dispatcher.TryEnqueue([weak, text]() {
+                                       if (auto s = weak.get()) s->ShowProblems(L"Some items weren't renamed", text);
+                                   });
+                               });
+    }
 
     fire_and_forget MainWindow::OpenSettings()
     {
@@ -6805,7 +7194,9 @@ namespace winrt::Dora::implementation
         add(L"file.delete", L"Delete", L"FILES", true, { key(VK_DELETE) }, [](MainWindow& w) { w.DeleteSelection(false); });
         add(L"file.deletePermanently", L"Delete permanently", L"FILES", true, { key(VK_DELETE, shift) }, [](MainWindow& w) { w.DeleteSelection(true); });
         add(L"file.rename", L"Rename", L"FILES", true, { key(VK_F2) }, [](MainWindow& w) {
-            if (w.List().SelectedRanges().Size() > 0) w.BeginRename(w.List().SelectedIndex());
+            // Several items: the batch rename dialog; one: in place.
+            if (w.SelectedCount() > 1 && !w.InPlace()) w.OpenBatchRename();
+            else if (w.List().SelectedRanges().Size() > 0) w.BeginRename(w.List().SelectedIndex());
         });
         add(L"file.newFolder", L"New folder", L"FILES", false, { key('N', ctrl | shift) }, [](MainWindow& w) { w.CreateNewItem(true); });
         add(L"file.newTextFile", L"New text document", L"FILES", false, {}, [](MainWindow& w) { w.CreateNewItem(false); });

@@ -37,6 +37,17 @@ namespace dora::app::shell
     // Renames one item (Explorer's rules: conflicts, undo). Background thread.
     void Rename(HWND owner, std::wstring const& folder, std::wstring const& old_name, std::wstring const& new_name);
 
+    // Renames several items in `folder` (design system: BatchRename), following
+    // dora::core::rename_steps, as one undo action. Background thread; `done` is called there with
+    // the items that could not be renamed (their old names and the Win32 errors), none when all went well.
+    struct RenameFailure
+    {
+        std::wstring name;
+        unsigned long error = 0;
+    };
+    void RenameMany(std::wstring const& folder, std::vector<std::pair<std::wstring, std::wstring>> steps,
+                    std::function<void(std::vector<RenameFailure>)> done);
+
     // Starts a program elevated (UAC prompt).
     void RunAsAdmin(HWND owner, std::wstring const& file);
 

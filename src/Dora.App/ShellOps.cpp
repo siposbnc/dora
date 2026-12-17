@@ -476,6 +476,44 @@ namespace dora::app::shell
         });
     }
 
+    void RenameMany(std::wstring const& folder, std::vector<std::pair<std::wstring, std::wstring>> steps,
+                    std::function<void(std::vector<RenameFailure>)> done)
+    {
+        std::thread([folder, steps = std::move(steps), done = std::move(done)] {
+            // A parked name ("~dora-rename-3~old.txt", see rename_steps) back to the item's own.
+            static constexpr std::wstring_view parked_prefix = L"~dora-rename-";
+            auto original = [](std::wstring const& name) {
+                if (!name.starts_with(parked_prefix)) return name;
+                const auto tilde = name.find(L'~', parked_prefix.size());
+                return tilde == std::wstring::npos ? name : name.substr(tilde + 1);
+            };
+            auto move = [&](std::wstring const& from, std::wstring const& to) {
+                return ::MoveFileExW(::dora::core::to_extended_length_path(join(folder, from)).c_str(),
+                                     ::dora::core::to_extended_length_path(join(folder, to)).c_str(), 0) != FALSE;
+            };
+            std::vector<RenameFailure> failures;
+            std::unordered_set<std::wstring> failed; // upper-case original names
+            ::dora::core::UndoAction action;
+            action.kind = ::dora::core::UndoKind::Rename;
+            for (auto const& [from, to] : steps)
+            {
+                const auto own = original(from);
+                if (failed.contains(upper(own))) continue; // its first step failed: it stayed as it was
+                if (move(from, to))
+                {
+                    if (!to.starts_with(parked_prefix)) action.steps.push_back({ join(folder, own), join(folder, to) });
+                    continue;
+                }
+                const DWORD error = ::GetLastError();
+                failures.push_back({ own, error });
+                failed.insert(upper(own));
+                if (from != own) move(from, own); // parked: put it back under its own name
+            }
+            record(std::move(action));
+            if (done) done(std::move(failures));
+        }).detach();
+    }
+
     void RunAsAdmin(HWND owner, std::wstring const& file)
     {
         SHELLEXECUTEINFOW info{ sizeof(info) };
