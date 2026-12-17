@@ -659,6 +659,8 @@
                                       Foreground="{StaticResource DoraAccentBrush}" Background="{StaticResource DoraTrackBrush}" />
                         <Ellipse x:Name="TransfersDot" Width="8" Height="8" Visibility="Collapsed" HorizontalAlignment="Center"
                                  VerticalAlignment="Center" />
+                        <FontIcon x:Name="TransfersDone" Glyph="&#xE73E;" FontSize="14" Visibility="Collapsed" VerticalAlignment="Center"
+                                  Foreground="{StaticResource DoraAccentBrush}" />
                         <TextBlock x:Name="TransfersLabel" Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{StaticResource DoraTextBrush}" />
                         <TextBlock x:Name="TransfersPercent" Grid.Column="2" FontSize="12" VerticalAlignment="Center"
@@ -784,7 +786,7 @@
                             <Setter Property="MinHeight" Value="0" />
                         </Style>
                     </Flyout.FlyoutPresenterStyle>
-                    <Grid x:Name="ViewPanel" Width="218" ColumnSpacing="6" Background="Transparent">
+                    <Grid x:Name="ViewPanel" Width="240" ColumnSpacing="6" Background="Transparent">
                         <Grid.Resources>
                             <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="DoraOverlayHoverBrush" />
                             <StaticResource x:Key="ButtonBackgroundPressed" ResourceKey="DoraOverlayPressedBrush" />

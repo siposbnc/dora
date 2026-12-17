@@ -5656,7 +5656,9 @@ namespace winrt::Dora::implementation
             TransfersLabel().Text(label);
             TransfersDot().Visibility(dot ? Visibility::Visible : Visibility::Collapsed);
             if (dot) TransfersDot().Fill(dora_brush(dot));
-            TransfersRing().Visibility(dot ? Visibility::Collapsed : Visibility::Visible);
+            const bool finished = !dot && !active && !needs_answer;
+            TransfersRing().Visibility(dot || finished ? Visibility::Collapsed : Visibility::Visible);
+            TransfersDone().Visibility(finished ? Visibility::Visible : Visibility::Collapsed);
             TransfersRing().Value(active || needs_answer ? clamped * 1000 : 1000);
             TransfersPercent().Text(active || needs_answer ? std::to_wstring(static_cast<int>(clamped * 100)) + L"%" : L"");
             TransfersLine().Visibility(active || needs_answer ? Visibility::Visible : Visibility::Collapsed);
@@ -5924,6 +5926,9 @@ namespace winrt::Dora::implementation
         };
         auto replace_chip = chip(L"Replace text");
         auto number_chip = chip(L"Number them");
+        // After the fields in tab order: the dialog focuses the first field when it opens.
+        replace_chip.TabIndex(20);
+        number_chip.TabIndex(21);
         StackPanel chips;
         chips.Orientation(Orientation::Horizontal);
         chips.Spacing(4);
@@ -5972,8 +5977,7 @@ namespace winrt::Dora::implementation
         replace_panel.Children().Append(form({ { L"Find", find_box }, { L"Replace with", with_box } }));
         StackPanel options;
         options.Orientation(Orientation::Horizontal);
-        options.Spacing(20);
-        options.Margin(ThicknessHelper::FromLengths(122, 0, 0, 0));
+        options.Spacing(16);
         auto option = [&](wchar_t const* text) {
             CheckBox box;
             box.Content(box_value(text));
@@ -5984,6 +5988,11 @@ namespace winrt::Dora::implementation
         auto match_case = option(L"Match case");
         auto regex = option(L"Regular expression");
         auto include_ext = option(L"Include extension");
+        find_box.TabIndex(1);
+        with_box.TabIndex(2);
+        match_case.TabIndex(3);
+        regex.TabIndex(4);
+        include_ext.TabIndex(5);
         replace_panel.Children().Append(options);
         TextBlock pattern_error;
         pattern_error.Text(L"That pattern isn't valid");
@@ -6000,6 +6009,8 @@ namespace winrt::Dora::implementation
         start_box.Text(L"1");
         start_box.Width(80);
         start_box.HorizontalAlignment(HorizontalAlignment::Left);
+        name_box.TabIndex(1);
+        start_box.TabIndex(2);
         StackPanel number_panel;
         number_panel.Spacing(8);
         number_panel.Children().Append(form({ { L"Name", name_box }, { L"Start at", start_box } }));
@@ -6138,9 +6149,12 @@ namespace winrt::Dora::implementation
             box.Unchecked([refresh](auto&&, auto&&) { (*refresh)(); });
         }
         (*refresh)();
-        dialog.Opened([mode, find_box, name_box](auto&&, auto&&) {
-            if (*mode == 1) name_box.Focus(FocusState::Programmatic);
-            else find_box.Focus(FocusState::Programmatic);
+        dialog.Opened([mode, find_box, name_box, dispatcher = m_dispatcher](auto&&, auto&&) {
+            // After the dialog's own focus handling, or it takes focus back to its first chip.
+            dispatcher.TryEnqueue(Microsoft::UI::Dispatching::DispatcherQueuePriority::Low, [mode, find_box, name_box]() {
+                if (*mode == 1) name_box.Focus(FocusState::Keyboard);
+                else find_box.Focus(FocusState::Keyboard);
+            });
         });
 
         m_dialogOpen = true;
